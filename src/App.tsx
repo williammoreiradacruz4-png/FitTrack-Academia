@@ -69,6 +69,7 @@ import { QrCodeModal } from './components/QrCodeModal';
 import { GlobalGalleryView } from './components/GlobalGalleryView';
 import { BulkGalleryUploadModal } from './components/BulkGalleryUploadModal';
 import { CreatorAccessModal } from './components/CreatorAccessModal';
+import { GalleryImagePickerModal } from './components/GalleryImagePickerModal';
 
 const PLAN_STORAGE_KEY = 'fittrack_plan_v1';
 const REMINDERS_STORAGE_KEY = 'fittrack_reminders_v1';
@@ -156,6 +157,7 @@ export default function App() {
   const [isLinkAcademyModalOpen, setIsLinkAcademyModalOpen] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
+  const [galleryPickerTargetId, setGalleryPickerTargetId] = useState<string | null>(null);
   const [detailsExercise, setDetailsExercise] = useState<Exercise | null>(null);
   const [detailsFromGallery, setDetailsFromGallery] = useState(false);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
@@ -227,6 +229,7 @@ export default function App() {
     setDetailsExercise(null);
     setDetailsFromGallery(false);
     setEditingExercise(null);
+    setGalleryPickerTargetId(null);
     setUndoToast(null);
     setReminderBanner(null);
   };
@@ -692,7 +695,40 @@ export default function App() {
     }
   };
 
+  const handleSelectGalleryImageForCard = (targetId: string, selected: Exercise) => {
+    if (!selected.imageUrl) return;
+    const nextImageUrl = selected.imageUrl;
+    const target = exercisesRef.current.find((ex) => ex.id === targetId);
+    const updatedExercise = target
+      ? { ...target, imageUrl: nextImageUrl, gymCode: professorGymCode || target.gymCode }
+      : null;
+
+    setExercises((prev) =>
+      prev.map((ex) =>
+        ex.id === targetId ? { ...ex, imageUrl: nextImageUrl } : ex
+      )
+    );
+    setDetailsExercise((prev) =>
+      prev && prev.id === targetId ? { ...prev, imageUrl: nextImageUrl } : prev
+    );
+    if (professorGymCode && updatedExercise) {
+      void saveLibraryExercise(professorGymCode, updatedExercise).then((res) => {
+        if (!res.syncedToCloud) {
+          setSyncWarning(
+            'Não foi possível sincronizar a imagem com o Firebase. Verifique sua conexão.'
+          );
+        } else {
+          setSyncWarning('');
+        }
+      });
+    }
+  };
+
   const handleTriggerImageUpload = (id: string) => {
+    if (!isCreator) {
+      setGalleryPickerTargetId(id);
+      return;
+    }
     uploadTargetIdRef.current = id;
     hiddenFileInputRef.current?.click();
   };
@@ -1353,7 +1389,7 @@ export default function App() {
                   onUpdateMuscle={isProfessor ? handleUpdateMuscle : undefined}
                   onTriggerImageUpload={handleTriggerImageUpload}
                   onUploadImageFile={
-                    isProfessor ? (id, file) => void handleUploadImageFile(id, file) : undefined
+                    isCreator ? (id, file) => void handleUploadImageFile(id, file) : undefined
                   }
                   onEdit={handleOpenEditModal}
                   onDelete={handleDeleteExercise}
@@ -1431,8 +1467,8 @@ export default function App() {
       </main>
       )}
 
-      {/* Hidden file input for card image upload (Professor only) */}
-      {isProfessor && (
+      {/* Hidden file input for card image upload (Creator only) */}
+      {isCreator && (
         <input
           ref={hiddenFileInputRef}
           type="file"
@@ -1479,11 +1515,32 @@ export default function App() {
           isOpen={isModalOpen}
           editingExercise={editingExercise}
           isCreator={isCreator}
+          galleryExercises={galleryExercises}
           defaultDay={defaultDayForNewExercise}
           defaultMuscle={defaultMuscleForNewExercise}
           scheduleRange={workoutPlan.range}
           onClose={() => setIsModalOpen(false)}
           onSave={handleSaveExercise}
+        />
+      )}
+
+      {/* Card Image Picker from App Gallery (Professor only) */}
+      {isProfessor && !isCreator && (
+        <GalleryImagePickerModal
+          isOpen={Boolean(galleryPickerTargetId)}
+          galleryExercises={galleryExercises}
+          currentImageUrl={
+            exercises.find((ex) => ex.id === galleryPickerTargetId)?.imageUrl
+          }
+          targetExerciseName={
+            exercises.find((ex) => ex.id === galleryPickerTargetId)?.name
+          }
+          onClose={() => setGalleryPickerTargetId(null)}
+          onSelectImage={(selected) => {
+            if (galleryPickerTargetId) {
+              handleSelectGalleryImageForCard(galleryPickerTargetId, selected);
+            }
+          }}
         />
       )}
 

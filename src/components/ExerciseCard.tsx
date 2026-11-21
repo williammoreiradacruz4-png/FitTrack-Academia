@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Camera, Check, Dumbbell, Minus, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Camera, Check, Dumbbell, Images, Minus, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   DAYS_META,
   Exercise,
@@ -139,8 +139,8 @@ export function ExerciseCard({
             onClick={() => onTriggerImageUpload(exercise.id)}
             aria-label={
               hasValidImage
-                ? `Alterar foto de ${exercise.name}`
-                : `Adicionar foto de ${exercise.name}`
+                ? `Trocar imagem de ${exercise.name} pela galeria do app`
+                : `Buscar imagem na galeria do app para ${exercise.name}`
             }
             className={`relative w-20 h-20 min-w-[80px] rounded-xl overflow-hidden flex flex-col items-center justify-center text-center transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
               hasValidImage
@@ -161,13 +161,13 @@ export function ExerciseCard({
                   }`}
                 />
                 <span className="absolute inset-x-0 bottom-0 py-1 bg-zinc-950/85 text-[11px] font-medium text-zinc-200 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
-                  Alterar
+                  Galeria
                 </span>
               </>
             ) : (
               <span className="flex flex-col items-center justify-center gap-1 px-1.5 text-zinc-400 group-hover:text-orange-400 transition-colors">
-                <Camera className="w-5 h-5" aria-hidden="true" />
-                <span className="text-[11px] font-medium leading-tight">Foto</span>
+                <Images className="w-5 h-5" aria-hidden="true" />
+                <span className="text-[11px] font-medium leading-tight">Galeria</span>
               </span>
             )}
           </button>

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, FileText, ImagePlus, Plus, Trash2, Upload, Video, X } from 'lucide-react';
+import { CheckCircle2, FileText, ImagePlus, Images, Plus, Trash2, Upload, Video, X } from 'lucide-react';
 import {
   DayOfWeek,
   Exercise,
@@ -17,11 +17,13 @@ import {
   readVideoDurationSeconds,
   saveVideoBlob,
 } from '../utils/videoStorage';
+import { GalleryImagePickerModal } from './GalleryImagePickerModal';
 
 interface ExerciseModalProps {
   isOpen: boolean;
   editingExercise: Exercise | null;
   isCreator?: boolean;
+  galleryExercises?: Exercise[];
   defaultDay?: DayOfWeek;
   defaultMuscle?: ExerciseMuscle;
   scheduleRange: ScheduleRange;
@@ -35,6 +37,7 @@ export function ExerciseModal({
   isOpen,
   editingExercise,
   isCreator = false,
+  galleryExercises = [],
   defaultDay,
   defaultMuscle,
   scheduleRange,
@@ -58,6 +61,7 @@ export function ExerciseModal({
   const [removedVideoFileId, setRemovedVideoFileId] = useState<string | undefined>(undefined);
   const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const [isGalleryPickerOpen, setIsGalleryPickerOpen] = useState(false);
   const [selectedDays, setSelectedDays] = useState<DayOfWeek[]>([]);
   const [isConjugated, setIsConjugated] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -122,16 +126,17 @@ export function ExerciseModal({
     setIsSaving(false);
     setErrorMsg('');
     setSavedFeedback('');
+    setIsGalleryPickerOpen(false);
   }, [isOpen, editingExercise, defaultDay, defaultMuscle, isCreator]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !isGalleryPickerOpen) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isGalleryPickerOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -362,86 +367,154 @@ export function ExerciseModal({
             </div>
           )}
 
-          {/* Prominent PC Image Picker & Preview */}
-          <div>
-            <span className="block text-xs font-medium text-zinc-300 mb-1.5">
-              Upload de imagem do exercício (galeria do PC / aparelho)
-            </span>
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDraggingImage(true);
-              }}
-              onDragLeave={() => setIsDraggingImage(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDraggingImage(false);
-                const file = e.dataTransfer.files?.[0];
-                if (file && file.type.startsWith('image/')) {
-                  void processImageFile(file);
-                }
-              }}
-              className={`rounded-2xl border p-3.5 flex items-center gap-3.5 transition-colors ${
-                isDraggingImage
-                  ? 'border-orange-500 bg-orange-500/10'
-                  : 'border-zinc-800 bg-[#0b0c0e]'
-              }`}
-            >
-              {imageUrl ? (
-                <div className="w-20 h-20 rounded-xl overflow-hidden border border-zinc-700 shrink-0 bg-[#14161a]">
-                  <img
-                    src={imageUrl}
-                    alt="Prévia do exercício"
-                    referrerPolicy={imageUrl.startsWith('data:') ? undefined : 'no-referrer'}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-              ) : (
-                <label className="w-20 h-20 rounded-xl border border-dashed border-zinc-700 hover:border-orange-500/60 bg-[#14161a] flex flex-col items-center justify-center gap-1 text-zinc-400 hover:text-orange-400 shrink-0 cursor-pointer transition-colors">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleFileChange}
-                    className="sr-only"
-                  />
-                  <ImagePlus className="w-5 h-5" aria-hidden="true" />
-                  <span className="text-[10px] font-medium">Upload</span>
-                </label>
-              )}
-
-              <div className="flex-1 min-w-0 space-y-2">
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  {imageUrl
-                    ? 'Imagem pronta e otimizada para carregar rapidamente em qualquer dispositivo.'
-                    : 'Clique no botão abaixo para escolher uma foto no PC ou arraste a imagem para cá.'}
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500/15 border border-orange-500/45 hover:bg-orange-500 hover:text-zinc-950 text-xs font-bold text-orange-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+          {/* Image Picker: PC Upload (Creator) vs App Gallery Picker (Professor) */}
+          {isCreator ? (
+            <div>
+              <span className="block text-xs font-medium text-zinc-300 mb-1.5">
+                Upload de imagem do exercício (galeria do PC / aparelho)
+              </span>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingImage(true);
+                }}
+                onDragLeave={() => setIsDraggingImage(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingImage(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file && file.type.startsWith('image/')) {
+                    void processImageFile(file);
+                  }
+                }}
+                className={`rounded-2xl border p-3.5 flex items-center gap-3.5 transition-colors ${
+                  isDraggingImage
+                    ? 'border-orange-500 bg-orange-500/10'
+                    : 'border-zinc-800 bg-[#0b0c0e]'
+                }`}
+              >
+                {imageUrl ? (
+                  <div className="w-20 h-20 rounded-xl overflow-hidden border border-zinc-700 shrink-0 bg-[#14161a]">
+                    <img
+                      src={imageUrl}
+                      alt="Prévia do exercício"
+                      referrerPolicy={imageUrl.startsWith('data:') ? undefined : 'no-referrer'}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <label className="w-20 h-20 rounded-xl border border-dashed border-zinc-700 hover:border-orange-500/60 bg-[#14161a] flex flex-col items-center justify-center gap-1 text-zinc-400 hover:text-orange-400 shrink-0 cursor-pointer transition-colors">
                     <input
                       type="file"
                       accept="image/*"
                       onChange={handleFileChange}
                       className="sr-only"
                     />
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{imageUrl ? 'Trocar imagem (Upload)' : 'Fazer upload de imagem'}</span>
+                    <ImagePlus className="w-5 h-5" aria-hidden="true" />
+                    <span className="text-[10px] font-medium">Upload</span>
                   </label>
+                )}
 
-                  {imageUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setImageUrl(undefined)}
-                      aria-label="Remover foto selecionada"
-                      className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-zinc-800 hover:border-rose-500/40 text-xs text-zinc-400 hover:text-rose-400 flex items-center gap-1 cursor-pointer transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Remover</span>
-                    </button>
-                  )}
+                <div className="flex-1 min-w-0 space-y-2">
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    {imageUrl
+                      ? 'Imagem pronta e otimizada para carregar rapidamente em qualquer dispositivo.'
+                      : 'Clique no botão abaixo para escolher uma foto no PC ou arraste a imagem para cá.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500/15 border border-orange-500/45 hover:bg-orange-500 hover:text-zinc-950 text-xs font-bold text-orange-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFileChange}
+                        className="sr-only"
+                      />
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{imageUrl ? 'Trocar imagem (Upload)' : 'Fazer upload de imagem'}</span>
+                    </label>
+
+                    {imageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setImageUrl(undefined)}
+                        aria-label="Remover foto selecionada"
+                        className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-zinc-800 hover:border-rose-500/40 text-xs text-zinc-400 hover:text-rose-400 flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Remover</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div>
+              <span className="block text-xs font-medium text-zinc-300 mb-1.5">
+                Imagem do exercício (Galeria do App)
+              </span>
+              <div className="rounded-2xl border border-zinc-800 bg-[#0b0c0e] p-3.5 flex items-center gap-3.5">
+                {imageUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsGalleryPickerOpen(true)}
+                    aria-label="Trocar imagem pela galeria do app"
+                    className="w-20 h-20 rounded-xl overflow-hidden border border-zinc-700 hover:border-orange-500/60 shrink-0 bg-[#14161a] cursor-pointer transition-colors"
+                  >
+                    <img
+                      src={imageUrl}
+                      alt="Prévia do exercício"
+                      referrerPolicy={imageUrl.startsWith('data:') ? undefined : 'no-referrer'}
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsGalleryPickerOpen(true)}
+                    className="w-20 h-20 rounded-xl border border-dashed border-zinc-700 hover:border-orange-500/60 bg-[#14161a] flex flex-col items-center justify-center gap-1 text-zinc-400 hover:text-orange-400 shrink-0 cursor-pointer transition-colors"
+                  >
+                    <Images className="w-5 h-5" aria-hidden="true" />
+                    <span className="text-[10px] font-medium">Galeria</span>
+                  </button>
+                )}
+
+                <div className="flex-1 min-w-0 space-y-2">
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    {imageUrl
+                      ? 'Imagem selecionada da Galeria do App.'
+                      : 'Busque e selecione uma imagem diretamente da Galeria Global do aplicativo.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsGalleryPickerOpen(true)}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500/15 border border-orange-500/45 hover:bg-orange-500 hover:text-zinc-950 text-xs font-bold text-orange-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Images className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {imageUrl
+                          ? 'Trocar imagem da galeria'
+                          : 'Buscar imagem na galeria'}
+                      </span>
+                    </button>
+
+                    {imageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setImageUrl(undefined)}
+                        aria-label="Remover imagem selecionada"
+                        className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-zinc-800 hover:border-rose-500/40 text-xs text-zinc-400 hover:text-rose-400 flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Remover</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div>
             <label htmlFor="ex-name" className="block text-xs font-medium text-zinc-300 mb-1.5">
@@ -757,6 +830,25 @@ export function ExerciseModal({
           </div>
         </form>
       </div>
+
+      {!isCreator && (
+        <GalleryImagePickerModal
+          isOpen={isGalleryPickerOpen}
+          galleryExercises={galleryExercises}
+          currentImageUrl={imageUrl}
+          targetExerciseName={name.trim() || undefined}
+          onClose={() => setIsGalleryPickerOpen(false)}
+          onSelectImage={(selected) => {
+            if (selected.imageUrl) {
+              setImageUrl(selected.imageUrl);
+            }
+            if (!editingExercise && !name.trim()) {
+              setName(selected.name);
+            }
+            setErrorMsg('');
+          }}
+        />
+      )}
     </div>
   );
 }
