@@ -18,6 +18,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg',
+          'assets/aistudio/b6696157-f75d-4d99-9994-726bfad8e8f5_82dea700.png',
         ],
         manifest: {
           id: '/',

@@ -682,16 +682,23 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0c0e] flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+    <div className="min-h-screen bg-black flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+      {/* Full-screen background image */}
+      <img
+        src="/assets/aistudio/b6696157-f75d-4d99-9994-726bfad8e8f5_82dea700.png"
+        alt=""
+        aria-hidden="true"
+        className="fixed inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+      />
       <div
         aria-hidden="true"
-        className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_top,rgba(249,115,22,0.12)_0%,transparent_55%)]"
+        className="fixed inset-0 pointer-events-none bg-gradient-to-b from-black/55 via-black/50 to-black/80"
       />
 
       <div
-        className={`relative w-full ${
+        className={`relative z-10 w-full ${
           role === 'student' && studentMode === 'register' ? 'max-w-lg' : 'max-w-md'
-        } bg-[#14161a] border border-zinc-800 rounded-2xl p-6 sm:p-7 shadow-2xl shadow-black/60 transition-[max-width] duration-200`}
+        } bg-[#14161a]/88 backdrop-blur-md border border-zinc-800/90 rounded-2xl p-6 sm:p-7 shadow-2xl shadow-black/80 transition-[max-width] duration-200`}
       >
         {/* Top Brand Logo (displays Academy logo dynamically when linked via QR Code) */}
         <div className="flex flex-col items-center text-center mb-6">
