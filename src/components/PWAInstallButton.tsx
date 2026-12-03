@@ -44,13 +44,13 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         >
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/assets/aistudio/1ae390dc-9fe8-438a-8f60-757249d5934f_9f41c830.png"
-              alt="Logo FitTrack Academia"
-              className="w-12 h-12 rounded-xl bg-white object-contain p-1 shrink-0 border border-zinc-700"
+              src="/assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg"
+              alt="Logo HardCore Academia"
+              className="w-12 h-12 rounded-xl bg-black object-cover shrink-0 border border-zinc-700"
             />
             <div className="min-w-0">
               <p className="text-sm font-semibold text-zinc-100 truncate">
-                FitTrack App
+                HardCore App
               </p>
               <p className="text-xs text-zinc-400 truncate">
                 Use offline na academia
@@ -83,13 +83,13 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             <div className="flex items-start justify-between gap-3 mb-4">
               <div className="flex items-center gap-3">
                 <img
-                  src="/assets/aistudio/1ae390dc-9fe8-438a-8f60-757249d5934f_9f41c830.png"
-                  alt="FitTrack Academia"
-                  className="w-12 h-12 rounded-xl bg-white object-contain p-1 shrink-0 border border-zinc-700"
+                  src="/assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg"
+                  alt="HardCore Academia"
+                  className="w-12 h-12 rounded-xl bg-black object-cover shrink-0 border border-zinc-700"
                 />
                 <div>
                   <h3 id="pwa-guide-title" className="font-display text-xl font-bold text-zinc-50">
-                    Instalar FitTrack
+                    Instalar HardCore
                   </h3>
                   <p className="text-xs text-zinc-400">Acesso direto pela tela inicial</p>
                 </div>
@@ -137,7 +137,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
                 <li className="flex items-start gap-2.5">
                   <span className="font-mono text-xs font-bold text-orange-400 mt-0.5">2.</span>
                   <span>
-                    Selecione <strong className="text-zinc-100">Instalar FitTrack Academia</strong> para usar em tela cheia e offline.
+                    Selecione <strong className="text-zinc-100">Instalar HardCore Academia</strong> para usar em tela cheia e offline.
                   </span>
                 </li>
               </ol>

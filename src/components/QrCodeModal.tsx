@@ -119,7 +119,7 @@ export function QrCodeModal({
       ctx.fillStyle = '#f97316';
       ctx.font = 'bold 26px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('FITTRACK ACADEMIA · ACESSO DO ALUNO', width / 2, 74);
+      ctx.fillText('HARDCORE ACADEMIA · ACESSO DO ALUNO', width / 2, 74);
 
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 40px sans-serif';
@@ -223,7 +223,7 @@ export function QrCodeModal({
             )}
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-widest text-orange-400">
-                FitTrack Academia · Acesso Rápido
+                HardCore Academia · Acesso Rápido
               </p>
               <h3 className="font-display text-2xl sm:text-3xl font-bold mt-1 leading-tight">
                 {academyName}

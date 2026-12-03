@@ -63,36 +63,36 @@ export function SplashScreen({ onFinish, durationMs = 5000 }: SplashScreenProps)
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Tela de abertura FitTrack Academia"
+      aria-label="Tela de abertura HardCore Academia"
       className={`fixed inset-0 z-[100] bg-[#0b0c0e] flex flex-col items-center justify-center px-6 transition-opacity duration-400 ease-out ${
         isLeaving ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
-      {/* Subtle radial glow matching logo orange */}
+      {/* Subtle radial glow matching logo */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_center,rgba(249,115,22,0.12)_0%,transparent_58%)]"
+        className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_center,rgba(239,68,68,0.14)_0%,transparent_58%)]"
       />
 
       <div className="relative flex flex-col items-center text-center max-w-xs w-full">
         {/* PWA Logo Container */}
         <div
-          className={`w-44 h-44 sm:w-52 sm:h-52 rounded-3xl bg-white p-3.5 shadow-2xl shadow-black/70 ring-2 ring-orange-500/40 flex items-center justify-center transition-all duration-500 ease-out ${
+          className={`w-48 h-48 sm:w-56 sm:h-56 rounded-3xl bg-black overflow-hidden shadow-2xl shadow-black/80 ring-2 ring-red-500/40 flex items-center justify-center transition-all duration-500 ease-out ${
             logoVisible ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
           }`}
         >
           <img
-            src="/pwa-512x512.png"
-            alt="FitTrack Academia"
-            className="w-full h-full object-contain"
+            src="/assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg"
+            alt="HardCore Academia"
+            className="w-full h-full object-cover"
           />
         </div>
 
         <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-zinc-100 mt-6">
-          Fit<span className="text-orange-500">Track</span>{' '}
+          Hard<span className="text-orange-500">Core</span>{' '}
           <span className="text-zinc-300 font-semibold">Academia</span>
         </h1>
-        <p className="text-sm text-zinc-400 mt-1.5">Sua ficha de treino sempre à mão</p>
+        <p className="text-sm text-zinc-400 mt-1.5">O seu aplicativo de treino</p>
 
         {/* Continuous keyframe progress bar that never resets on parent re-renders */}
         <div className="w-full max-w-[220px] h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-7">

@@ -485,7 +485,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
         const masterAcademy: Academy = {
           code: GALLERY_GYM_CODE,
           gymCode: GALLERY_GYM_CODE,
-          name: 'Galeria Oficial FitTrack',
+          name: 'Galeria Oficial HardCore',
           professorName: cleanName,
           professorCpf: cpfDigits,
           password: creatorPasswordInput,
@@ -503,7 +503,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
           formattedCpf: formatCpfMask(cpfDigits),
           gymCode: GALLERY_GYM_CODE,
           academyCode: GALLERY_GYM_CODE,
-          academyName: 'Galeria Oficial FitTrack',
+          academyName: 'Galeria Oficial HardCore',
           role: 'prof',
           name: cleanName,
           password: creatorPasswordInput,
@@ -521,7 +521,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
           identifier: GALLERY_GYM_CODE,
           cpf: cpfDigits,
           academyCode: GALLERY_GYM_CODE,
-          academyName: 'Galeria Oficial FitTrack',
+          academyName: 'Galeria Oficial HardCore',
           isCreator: true,
           loggedInAt: nowIso,
         });
@@ -696,16 +696,21 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
         {/* Top Brand Logo (displays Academy logo dynamically when linked via QR Code) */}
         <div className="flex flex-col items-center text-center mb-6">
           <div
-            className={`w-20 h-20 rounded-2xl bg-white p-1.5 shadow-lg mb-3 ${
+            className={`w-24 h-24 rounded-2xl overflow-hidden shadow-lg mb-3 ${
               qrLinkedAcademyLogo
-                ? 'ring-2 ring-emerald-500'
-                : 'ring-2 ring-orange-500/40'
+                ? 'bg-white p-1.5 ring-2 ring-emerald-500'
+                : 'bg-black ring-2 ring-orange-500/45'
             }`}
           >
             <img
-              src={qrLinkedAcademyLogo ?? '/pwa-512x512.png'}
-              alt={qrLinkedAcademyName ?? 'FitTrack Academia'}
-              className="w-full h-full object-contain rounded-xl"
+              src={
+                qrLinkedAcademyLogo ??
+                '/assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg'
+              }
+              alt={qrLinkedAcademyName ?? 'HardCore Academia'}
+              className={`w-full h-full rounded-xl ${
+                qrLinkedAcademyLogo ? 'object-contain' : 'object-cover'
+              }`}
             />
           </div>
           <h1 className="font-display text-3xl font-bold tracking-tight text-zinc-100">
@@ -713,14 +718,14 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
               <span className="text-emerald-400">{qrLinkedAcademyName}</span>
             ) : (
               <>
-                Fit<span className="text-orange-500">Track</span>{' '}
+                Hard<span className="text-orange-500">Core</span>{' '}
                 <span className="text-zinc-300 font-semibold">Academia</span>
               </>
             )}
           </h1>
           <p className="text-xs text-zinc-400 mt-1">
             {qrLinkedAcademyName
-              ? 'FitTrack Academia · Pré-cadastro do aluno'
+              ? 'HardCore Academia · Pré-cadastro do aluno'
               : 'Plataforma multi-academias e personal trainers'}
           </p>
         </div>
@@ -1650,11 +1655,20 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
                     Logo da Academia (opcional)
                   </span>
                   <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#0b0c0e] border border-zinc-800">
-                    <div className="w-12 h-12 rounded-xl bg-white p-1 border border-zinc-700 shrink-0 flex items-center justify-center overflow-hidden">
+                    <div
+                      className={`w-12 h-12 rounded-xl border border-zinc-700 shrink-0 flex items-center justify-center overflow-hidden ${
+                        academyLogoInput ? 'bg-white p-1' : 'bg-black'
+                      }`}
+                    >
                       <img
-                        src={academyLogoInput ?? '/pwa-512x512.png'}
+                        src={
+                          academyLogoInput ??
+                          '/assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg'
+                        }
                         alt="Prévia da logo"
-                        className="w-full h-full object-contain"
+                        className={`w-full h-full ${
+                          academyLogoInput ? 'object-contain' : 'object-cover'
+                        }`}
                       />
                     </div>
                     <div className="flex-1 min-w-0">

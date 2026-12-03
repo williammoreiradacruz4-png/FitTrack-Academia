@@ -106,7 +106,7 @@ export function CreatorAccessModal({
         const masterAcademy: Academy = {
           code: GALLERY_GYM_CODE,
           gymCode: GALLERY_GYM_CODE,
-          name: 'Galeria Oficial FitTrack',
+          name: 'Galeria Oficial HardCore',
           professorName: cleanName,
           professorCpf: cpfDigits,
           password: passwordInput,
@@ -122,7 +122,7 @@ export function CreatorAccessModal({
           formattedCpf: formatCpfMask(cpfDigits),
           gymCode: GALLERY_GYM_CODE,
           academyCode: GALLERY_GYM_CODE,
-          academyName: 'Galeria Oficial FitTrack',
+          academyName: 'Galeria Oficial HardCore',
           role: 'prof',
           name: cleanName,
           password: passwordInput,
@@ -139,7 +139,7 @@ export function CreatorAccessModal({
           identifier: GALLERY_GYM_CODE,
           cpf: cpfDigits,
           academyCode: GALLERY_GYM_CODE,
-          academyName: 'Galeria Oficial FitTrack',
+          academyName: 'Galeria Oficial HardCore',
           isCreator: true,
           loggedInAt: nowIso,
         });
@@ -222,7 +222,7 @@ export function CreatorAccessModal({
           <div>
             <div className="flex items-center gap-1.5 text-xs font-semibold text-orange-400">
               <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Galeria Oficial FitTrack</span>
+              <span>Galeria Oficial HardCore</span>
             </div>
             <h2 id="creator-access-title" className="font-display text-xl font-bold text-zinc-50 mt-0.5">
               {checking

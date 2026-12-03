@@ -201,7 +201,7 @@ export function GlobalGalleryView({
         <div className="space-y-1.5 min-w-0">
           <div className="flex items-center gap-2 text-xs font-semibold text-orange-400">
             <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Galeria Oficial FitTrack</span>
+            <span>Galeria Oficial HardCore</span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-zinc-50 tracking-tight">
             Catálogo Global de Exercícios

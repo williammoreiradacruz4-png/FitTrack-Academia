@@ -205,7 +205,7 @@ export function BulkGalleryUploadModal({
           <div>
             <div className="flex items-center gap-1.5 text-xs font-semibold text-orange-400">
               <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Galeria Oficial FitTrack</span>
+              <span>Galeria Oficial HardCore</span>
             </div>
             <h2
               id="bulk-gallery-title"

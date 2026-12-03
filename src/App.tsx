@@ -70,6 +70,7 @@ import { GlobalGalleryView } from './components/GlobalGalleryView';
 import { BulkGalleryUploadModal } from './components/BulkGalleryUploadModal';
 import { CreatorAccessModal } from './components/CreatorAccessModal';
 import { GalleryImagePickerModal } from './components/GalleryImagePickerModal';
+import { WorkoutMusicPlayer } from './components/WorkoutMusicPlayer';
 
 const PLAN_STORAGE_KEY = 'fittrack_plan_v1';
 const REMINDERS_STORAGE_KEY = 'fittrack_reminders_v1';
@@ -445,7 +446,7 @@ export default function App() {
     const ms = reminderSettings.waterIntervalMinutes * 60 * 1000;
     const interval = window.setInterval(() => {
       const title = 'Hora de beber água';
-      const body = 'Mantenha sua hidratação em dia e registre no FitTrack.';
+      const body = 'Mantenha sua hidratação em dia e registre no HardCore.';
       setReminderBanner({ title, body });
       void sendSystemNotification(title, body);
     }, ms);
@@ -909,9 +910,9 @@ export default function App() {
   return (
     <>
       <div
-        className={`min-h-screen bg-[#0b0c0e] text-zinc-100 pb-24 sm:pb-12 ${
-          isQrModalOpen ? 'no-print' : ''
-        }`}
+        className={`min-h-screen bg-[#0b0c0e] text-zinc-100 ${
+          isProfessor ? 'pb-20 sm:pb-12' : 'pb-28 sm:pb-24'
+        } ${isQrModalOpen ? 'no-print' : ''}`}
       >
         <Header
           session={session}
@@ -973,7 +974,7 @@ export default function App() {
             <div className="flex items-start gap-2.5 min-w-0 flex-1">
               <Sparkles className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" aria-hidden="true" />
               <div className="text-xs text-zinc-200 leading-relaxed">
-                <strong className="text-orange-300">Modo Criador · Galeria Oficial FitTrack:</strong>{' '}
+                <strong className="text-orange-300">Modo Criador · Galeria Oficial HardCore:</strong>{' '}
                 traga várias imagens da galeria do PC sem precisar escolher grupo muscular e adicione o detalhamento quando desejar. Todas as academias acessam na aba <strong>Galeria Global</strong> e cada professor organiza os exercícios na biblioteca.
               </div>
             </div>
@@ -1483,7 +1484,7 @@ export default function App() {
         <button
           type="button"
           onClick={handleOpenNewModal}
-          className="sm:hidden fixed bottom-4 right-4 z-30 h-11 px-4 rounded-full bg-orange-500 hover:bg-orange-400 active:scale-[0.98] text-zinc-950 text-sm font-bold shadow-lg shadow-black/60 flex items-center gap-1.5 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-300"
+          className="sm:hidden fixed bottom-6 right-4 z-30 h-11 px-4 rounded-full bg-orange-500 hover:bg-orange-400 active:scale-[0.98] text-zinc-950 text-sm font-bold shadow-lg shadow-black/60 flex items-center gap-1.5 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-300"
         >
           <Plus className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
           <span>Exercício</span>
@@ -1494,7 +1495,9 @@ export default function App() {
       {undoToast && (
         <div
           role="status"
-          className="fixed bottom-20 sm:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 sm:max-w-sm bg-[#14161a] border border-zinc-700 rounded-xl px-4 py-3 shadow-xl flex items-center justify-between gap-4"
+          className={`fixed left-4 right-4 sm:left-auto sm:right-6 z-40 sm:max-w-sm bg-[#14161a] border border-zinc-700 rounded-xl px-4 py-3 shadow-xl flex items-center justify-between gap-4 ${
+            isProfessor ? 'bottom-6' : 'bottom-20'
+          }`}
         >
           <span className="text-xs font-medium text-zinc-200 truncate">
             {undoToast.message}
@@ -1572,7 +1575,7 @@ export default function App() {
             const todayId = getTodayDayId();
             const dayMeta = DAYS_META.find((d) => d.id === todayId);
             const dayPlan = workoutPlan.days[todayId];
-            const title = `Lembrete FitTrack — ${dayMeta?.label ?? 'Hoje'}`;
+            const title = `Lembrete HardCore — ${dayMeta?.label ?? 'Hoje'}`;
             const body = `Foco: ${formatDayPlanSummary(dayPlan)} · Beba água e bom treino!`;
             setReminderBanner({ title, body, targetDay: todayId });
             void sendSystemNotification(title, body);
@@ -1614,6 +1617,9 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Student-only Workout Music Player */}
+      {!isProfessor && <WorkoutMusicPlayer />}
 
       <OfflineIndicator />
     </div>

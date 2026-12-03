@@ -17,12 +17,12 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
-          'assets/aistudio/1ae390dc-9fe8-438a-8f60-757249d5934f_9f41c830.png',
+          'assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg',
         ],
         manifest: {
           id: '/',
-          name: 'FitTrack Academia',
-          short_name: 'FitTrack',
+          name: 'HardCore Academia',
+          short_name: 'HardCore',
           description:
             'Ficha de treino interativa para academia com controle de séries, cargas, progresso diário, cronômetro de descanso e upload de imagens.',
           lang: 'pt-BR',

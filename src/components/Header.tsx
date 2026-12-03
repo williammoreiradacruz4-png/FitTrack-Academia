@@ -28,7 +28,7 @@ interface HeaderProps {
 }
 
 const DEFAULT_BRAND_LOGO =
-  '/assets/aistudio/1ae390dc-9fe8-438a-8f60-757249d5934f_9f41c830.png';
+  '/assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg';
 
 export function Header({
   session,
@@ -76,26 +76,32 @@ export function Header({
               onClick={() => logoFileRef.current?.click()}
               title="Alterar logo da academia"
               aria-label="Alterar logo da academia"
-              className="w-9 h-9 rounded-xl bg-white p-0.5 shrink-0 ring-1 ring-zinc-700 hover:ring-sky-400 transition-all cursor-pointer overflow-hidden"
+              className={`w-9 h-9 rounded-xl shrink-0 ring-1 ring-zinc-700 hover:ring-sky-400 transition-all cursor-pointer overflow-hidden ${
+                session.academyLogo ? 'bg-white p-0.5' : 'bg-black'
+              }`}
             >
               <img
                 src={session.academyLogo ?? DEFAULT_BRAND_LOGO}
-                alt={session.academyName ?? 'FitTrack Academia'}
-                className="w-full h-full object-contain rounded-lg"
+                alt={session.academyName ?? 'HardCore Academia'}
+                className={`w-full h-full rounded-lg ${
+                  session.academyLogo ? 'object-contain' : 'object-cover'
+                }`}
               />
             </button>
           ) : (
             <img
               src={session.academyLogo ?? DEFAULT_BRAND_LOGO}
-              alt={session.academyName ?? 'FitTrack Academia'}
-              className="w-9 h-9 rounded-xl bg-white object-contain p-0.5 shrink-0 ring-1 ring-zinc-700"
+              alt={session.academyName ?? 'HardCore Academia'}
+              className={`w-9 h-9 rounded-xl shrink-0 ring-1 ring-zinc-700 ${
+                session.academyLogo ? 'bg-white object-contain p-0.5' : 'bg-black object-cover'
+              }`}
             />
           )}
 
           <div className="min-w-0 leading-tight">
             {isCreator ? (
               <span className="block font-display text-lg sm:text-xl font-bold tracking-tight text-orange-400 whitespace-nowrap truncate max-w-[160px] sm:max-w-[260px]">
-                Galeria Oficial FitTrack
+                Galeria Oficial HardCore
               </span>
             ) : isProfessor ? (
               <span className="block font-display text-lg sm:text-xl font-bold tracking-tight text-purple-300 whitespace-nowrap truncate max-w-[110px] sm:max-w-[210px]">
