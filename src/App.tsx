@@ -36,6 +36,7 @@ import {
   getTodayDayId,
   normalizeAcademyCode,
   normalizeCpf,
+  sortExercisesAlphabetically,
 } from './types/workout';
 import { compressImageFile, compressLogoFile } from './utils/imageCompression';
 import {
@@ -517,8 +518,11 @@ export default function App() {
   }, [activeDay, availableDays]);
 
   const dayScopedExercises = useMemo(() => {
-    if (isProfessor || activeDay === 'todos') return activeExercises;
-    return activeExercises.filter((ex) => ex.days?.includes(activeDay));
+    const scoped =
+      isProfessor || activeDay === 'todos'
+        ? activeExercises
+        : activeExercises.filter((ex) => ex.days?.includes(activeDay));
+    return sortExercisesAlphabetically(scoped);
   }, [isProfessor, activeExercises, activeDay]);
 
   const filteredExercises = useMemo(() => {

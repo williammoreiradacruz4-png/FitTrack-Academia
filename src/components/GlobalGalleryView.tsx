@@ -21,6 +21,7 @@ import {
   UNASSIGNED_MUSCLE,
   formatCardioMinutes,
   isTimeBasedExercise,
+  sortExercisesAlphabetically,
 } from '../types/workout';
 
 interface GlobalGalleryViewProps {
@@ -131,15 +132,17 @@ export function GlobalGalleryView({
 
   const filteredGallery = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
-    return galleryExercises.filter((ex) => {
-      const matchesFilter = activeFilter === 'Todos' || ex.muscle === activeFilter;
-      const matchesSearch =
-        !normalizedSearch ||
-        ex.name.toLowerCase().includes(normalizedSearch) ||
-        ex.muscle.toLowerCase().includes(normalizedSearch) ||
-        (ex.notes ?? '').toLowerCase().includes(normalizedSearch);
-      return matchesFilter && matchesSearch;
-    });
+    return sortExercisesAlphabetically(
+      galleryExercises.filter((ex) => {
+        const matchesFilter = activeFilter === 'Todos' || ex.muscle === activeFilter;
+        const matchesSearch =
+          !normalizedSearch ||
+          ex.name.toLowerCase().includes(normalizedSearch) ||
+          ex.muscle.toLowerCase().includes(normalizedSearch) ||
+          (ex.notes ?? '').toLowerCase().includes(normalizedSearch);
+        return matchesFilter && matchesSearch;
+      })
+    );
   }, [galleryExercises, activeFilter, searchQuery]);
 
   const pendingToImport = useMemo(

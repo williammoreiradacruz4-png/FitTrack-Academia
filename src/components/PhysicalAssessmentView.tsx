@@ -43,6 +43,7 @@ import {
   isTimeBasedExercise,
   normalizeAcademyCode,
   normalizeCpf,
+  sortExercisesAlphabetically,
 } from '../types/workout';
 import { compressImageFile } from '../utils/imageCompression';
 import {
@@ -443,15 +444,17 @@ export function PhysicalAssessmentView({
 
   const filteredLibraryExercises = useMemo(() => {
     const q = librarySearch.trim().toLowerCase();
-    return libraryExercises.filter((ex) => {
-      const matchesFilter =
-        libraryMuscleFilter === 'Todos' || ex.muscle === libraryMuscleFilter;
-      const matchesSearch =
-        !q ||
-        ex.name.toLowerCase().includes(q) ||
-        ex.muscle.toLowerCase().includes(q);
-      return matchesFilter && matchesSearch;
-    });
+    return sortExercisesAlphabetically(
+      libraryExercises.filter((ex) => {
+        const matchesFilter =
+          libraryMuscleFilter === 'Todos' || ex.muscle === libraryMuscleFilter;
+        const matchesSearch =
+          !q ||
+          ex.name.toLowerCase().includes(q) ||
+          ex.muscle.toLowerCase().includes(q);
+        return matchesFilter && matchesSearch;
+      })
+    );
   }, [libraryExercises, libraryMuscleFilter, librarySearch]);
 
   const selectedLibraryCount = useMemo(
@@ -722,21 +725,23 @@ export function PhysicalAssessmentView({
       return;
     }
 
-    const chosenExercises: Exercise[] = libraryExercises
-      .filter((ex) => draftByExerciseId[ex.id]?.selected)
-      .map((libEx) => {
-        const draft = getDraft(libEx);
-        const isCardio = libEx.muscle === 'Cardio';
-        const useTime = isTimeBasedExercise(libEx.muscle, libEx.name);
-        return {
-          ...libEx,
-          completed: false,
-          setsReps: isCardio ? '' : draft.setsReps.trim() || libEx.setsReps,
-          weight: useTime ? 0 : Math.max(0, draft.weight),
-          durationSeconds: useTime ? Math.max(0, draft.durationSeconds) : undefined,
-          days: draft.days.length > 0 ? draft.days : undefined,
-        };
-      });
+    const chosenExercises: Exercise[] = sortExercisesAlphabetically(
+      libraryExercises
+        .filter((ex) => draftByExerciseId[ex.id]?.selected)
+        .map((libEx) => {
+          const draft = getDraft(libEx);
+          const isCardio = libEx.muscle === 'Cardio';
+          const useTime = isTimeBasedExercise(libEx.muscle, libEx.name);
+          return {
+            ...libEx,
+            completed: false,
+            setsReps: isCardio ? '' : draft.setsReps.trim() || libEx.setsReps,
+            weight: useTime ? 0 : Math.max(0, draft.weight),
+            durationSeconds: useTime ? Math.max(0, draft.durationSeconds) : undefined,
+            days: draft.days.length > 0 ? draft.days : undefined,
+          };
+        })
+    );
 
     if (chosenExercises.length === 0) {
       setWorkoutErrorMsg(

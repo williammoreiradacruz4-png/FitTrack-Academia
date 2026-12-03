@@ -23,6 +23,7 @@ import {
   StudentWorkoutRecord,
   normalizeAcademyCode,
   normalizeCpf,
+  sortExercisesAlphabetically,
 } from '../types/workout';
 
 function sanitizeForFirestore<T>(value: T): T {
@@ -398,22 +399,7 @@ function getLibraryDocId(gymCode: string, exerciseId: string): string {
 }
 
 function sortLibraryExercises(list: Exercise[]): Exercise[] {
-  return [...list].sort((a, b) => {
-    const aMatch = /^ex-(\d+)$/.exec(a.id);
-    const bMatch = /^ex-(\d+)$/.exec(b.id);
-    const aNum = aMatch ? Number(aMatch[1]) : Number.MAX_SAFE_INTEGER;
-    const bNum = bMatch ? Number(bMatch[1]) : Number.MAX_SAFE_INTEGER;
-    const aIsCustom = aNum > 1_000_000_000_000 || !aMatch;
-    const bIsCustom = bNum > 1_000_000_000_000 || !bMatch;
-
-    if (aIsCustom && !bIsCustom) return -1;
-    if (!aIsCustom && bIsCustom) return 1;
-    if (aIsCustom && bIsCustom) {
-      if (aMatch && bMatch) return bNum - aNum;
-      return (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
-    }
-    return aNum - bNum;
-  });
+  return sortExercisesAlphabetically(list);
 }
 
 export async function saveLibraryExercise(
@@ -701,7 +687,9 @@ export async function saveStudentWorkout(
     cpf: cleanCpf,
     gymCode: cleanCode,
     academyCode: cleanCode,
-    exercises: Array.isArray(record.exercises) ? record.exercises : [],
+    exercises: Array.isArray(record.exercises)
+      ? sortExercisesAlphabetically(record.exercises)
+      : [],
   });
 
   if (isBrowserOffline()) {
@@ -752,7 +740,13 @@ export async function fetchStudentWorkoutByCpf(
   try {
     const snap = await getDoc(doc(db, 'fittrack_student_workouts', cpf));
     if (snap.exists()) {
-      return snap.data() as StudentWorkoutRecord;
+      const data = snap.data() as StudentWorkoutRecord;
+      return {
+        ...data,
+        exercises: Array.isArray(data.exercises)
+          ? sortExercisesAlphabetically(data.exercises)
+          : [],
+      };
     }
   } catch (error) {
     logFirestoreError(
@@ -779,7 +773,13 @@ export function subscribeStudentWorkout(
     doc(db, 'fittrack_student_workouts', cpf),
     (snap) => {
       if (snap.exists()) {
-        onUpdate(snap.data() as StudentWorkoutRecord);
+        const data = snap.data() as StudentWorkoutRecord;
+        onUpdate({
+          ...data,
+          exercises: Array.isArray(data.exercises)
+            ? sortExercisesAlphabetically(data.exercises)
+            : [],
+        });
       } else {
         onUpdate(null);
       }

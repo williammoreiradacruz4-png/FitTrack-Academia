@@ -396,6 +396,21 @@ export interface PhysicalAssessment {
 
 export const OFFICIAL_APP_URL = 'https://fittrackacademia.netlify.app/';
 
+export function sortExercisesAlphabetically<T extends { name: string; id?: string }>(
+  list: T[]
+): T[] {
+  return [...list].sort((a, b) => {
+    const nameCmp = (a.name ?? '')
+      .trim()
+      .localeCompare((b.name ?? '').trim(), 'pt-BR', {
+        sensitivity: 'base',
+        numeric: true,
+      });
+    if (nameCmp !== 0) return nameCmp;
+    return (a.id ?? '').localeCompare(b.id ?? '');
+  });
+}
+
 export function normalizeAcademyCode(raw: string): string {
   return raw
     .normalize('NFD')

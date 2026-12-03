@@ -5,6 +5,7 @@ import {
   ExerciseMuscle,
   MUSCLE_GROUPS,
   UNASSIGNED_MUSCLE,
+  sortExercisesAlphabetically,
 } from '../types/workout';
 
 interface GalleryImagePickerModalProps {
@@ -66,14 +67,16 @@ export function GalleryImagePickerModal({
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return exercisesWithImages.filter((ex) => {
-      const matchesFilter = activeFilter === 'Todos' || ex.muscle === activeFilter;
-      const matchesSearch =
-        !q ||
-        ex.name.toLowerCase().includes(q) ||
-        ex.muscle.toLowerCase().includes(q);
-      return matchesFilter && matchesSearch;
-    });
+    return sortExercisesAlphabetically(
+      exercisesWithImages.filter((ex) => {
+        const matchesFilter = activeFilter === 'Todos' || ex.muscle === activeFilter;
+        const matchesSearch =
+          !q ||
+          ex.name.toLowerCase().includes(q) ||
+          ex.muscle.toLowerCase().includes(q);
+        return matchesFilter && matchesSearch;
+      })
+    );
   }, [exercisesWithImages, activeFilter, searchQuery]);
 
   if (!isOpen) return null;
