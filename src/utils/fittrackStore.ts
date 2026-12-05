@@ -1108,45 +1108,43 @@ export async function deleteAssessmentRecord(id: string): Promise<void> {
 
 /* ==================== fittrack_library (Play do Sistema - Criador) ==================== */
 
-const SYSTEM_MEDIA_CHUNK_CHARS = 520_000;
-export const MAX_SYSTEM_MEDIA_FILE_BYTES = 15 * 1024 * 1024;
+const SYSTEM_MEDIA_RAW_CHUNK_BYTES = 450_000; // divisible by 3 -> 600,000 base64 chars (<1 MB Firestore limit)
+export const MAX_SYSTEM_MEDIA_FILE_BYTES = 100 * 1024 * 1024; // 100 MB
 
-function readFileAsBase64Parts(
-  file: File
-): Promise<{ mimeType: string; base64: string }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const commaIdx = result.indexOf(',');
-      if (commaIdx === -1) {
-        reject(new Error('Falha ao ler arquivo de mídia.'));
-        return;
-      }
-      const header = result.slice(0, commaIdx);
-      const mimeMatch = header.match(/data:([^;]+);base64/i);
-      const mimeType =
-        mimeMatch?.[1] ||
-        file.type ||
-        (file.name.match(/\.(mp4|webm|mov|m4v)$/i)
-          ? 'video/mp4'
-          : 'audio/mpeg');
-      resolve({ mimeType, base64: result.slice(commaIdx + 1) });
-    };
-    reader.onerror = () =>
-      reject(reader.error ?? new Error('Erro ao ler arquivo.'));
-    reader.readAsDataURL(file);
-  });
+function inferMediaMimeType(
+  file: File,
+  mediaType: SystemPlaylistMediaKind
+): string {
+  if (file.type) return file.type;
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.mp4') || name.endsWith('.m4v')) return 'video/mp4';
+  if (name.endsWith('.webm')) return 'video/webm';
+  if (name.endsWith('.mov')) return 'video/quicktime';
+  if (name.endsWith('.m4a') || name.endsWith('.aac')) return 'audio/mp4';
+  if (name.endsWith('.wav')) return 'audio/wav';
+  if (name.endsWith('.ogg')) return 'audio/ogg';
+  if (name.endsWith('.flac')) return 'audio/flac';
+  return mediaType === 'video' ? 'video/mp4' : 'audio/mpeg';
 }
 
-function base64ToBlob(base64: string, mimeType: string): Blob {
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const BLOCK = 0x8000;
+  for (let i = 0; i < bytes.length; i += BLOCK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + BLOCK));
+  }
+  return window.btoa(binary);
+}
+
+function base64ToUint8(base64: string): Uint8Array<ArrayBuffer> {
   const binary = window.atob(base64);
   const len = binary.length;
-  const bytes = new Uint8Array(len);
+  const buffer = new ArrayBuffer(len);
+  const bytes = new Uint8Array(buffer);
   for (let i = 0; i < len; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  return new Blob([bytes], { type: mimeType });
+  return bytes;
 }
 
 export async function saveSystemPlaylistFileTrack(
@@ -1165,13 +1163,13 @@ export async function saveSystemPlaylistFileTrack(
     return {
       syncedToCloud: false,
       error:
-        'Arquivo maior que 15 MB. Comprima o vídeo/áudio ou adicione por link direto.',
+        'Arquivo maior que 100 MB. Comprima o vídeo/áudio ou adicione por link direto.',
     };
   }
 
   try {
-    onProgress?.(5);
-    const { mimeType, base64 } = await readFileAsBase64Parts(file);
+    onProgress?.(3);
+    const mimeType = inferMediaMimeType(file, mediaType);
     const trackId = `syscloud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const nowIso = new Date().toISOString();
     const cleanName = name.trim() || file.name.replace(/\.[^/.]+$/, '');
@@ -1182,8 +1180,11 @@ export async function saveSystemPlaylistFileTrack(
 
     await saveCachedSystemTrackBlob(trackId, file);
 
-    if (base64.length <= SYSTEM_MEDIA_CHUNK_CHARS) {
-      onProgress?.(60);
+    // Small file fits directly on a single Firestore document
+    if (file.size <= SYSTEM_MEDIA_RAW_CHUNK_BYTES) {
+      onProgress?.(45);
+      const buf = await file.arrayBuffer();
+      const base64 = uint8ToBase64(new Uint8Array(buf));
       const track: SystemPlaylistTrack = {
         id: trackId,
         name: cleanName,
@@ -1208,25 +1209,48 @@ export async function saveSystemPlaylistFileTrack(
       return { syncedToCloud: true, track };
     }
 
-    const totalChunks = Math.ceil(base64.length / SYSTEM_MEDIA_CHUNK_CHARS);
-    for (let i = 0; i < totalChunks; i++) {
-      const slice = base64.slice(
-        i * SYSTEM_MEDIA_CHUNK_CHARS,
-        (i + 1) * SYSTEM_MEDIA_CHUNK_CHARS
+    // Stream-slice large files in memory-safe 450 KB binary chunks with bounded concurrency
+    const totalChunks = Math.ceil(file.size / SYSTEM_MEDIA_RAW_CHUNK_BYTES);
+    const CONCURRENCY = 4;
+    let completed = 0;
+
+    for (let startIdx = 0; startIdx < totalChunks; startIdx += CONCURRENCY) {
+      const batchIndices: number[] = [];
+      for (
+        let idx = startIdx;
+        idx < Math.min(totalChunks, startIdx + CONCURRENCY);
+        idx++
+      ) {
+        batchIndices.push(idx);
+      }
+
+      await Promise.all(
+        batchIndices.map(async (i) => {
+          const byteStart = i * SYSTEM_MEDIA_RAW_CHUNK_BYTES;
+          const byteEnd = Math.min(
+            file.size,
+            byteStart + SYSTEM_MEDIA_RAW_CHUNK_BYTES
+          );
+          const sliceBuf = await file.slice(byteStart, byteEnd).arrayBuffer();
+          const sliceBase64 = uint8ToBase64(new Uint8Array(sliceBuf));
+          const chunkDocId = getLibraryDocId(
+            SYSTEM_PLAYLIST_CHUNK_CODE,
+            `${trackId}_${i}`
+          );
+          await setDoc(doc(db, 'fittrack_library', chunkDocId), {
+            id: `${trackId}_${i}`,
+            parentId: trackId,
+            chunkIndex: i,
+            data: sliceBase64,
+            gymCode: SYSTEM_PLAYLIST_CHUNK_CODE,
+            updatedAt: nowIso,
+          });
+          completed++;
+          onProgress?.(
+            Math.min(95, Math.round((completed / totalChunks) * 90) + 5)
+          );
+        })
       );
-      const chunkDocId = getLibraryDocId(
-        SYSTEM_PLAYLIST_CHUNK_CODE,
-        `${trackId}_${i}`
-      );
-      await setDoc(doc(db, 'fittrack_library', chunkDocId), {
-        id: `${trackId}_${i}`,
-        parentId: trackId,
-        chunkIndex: i,
-        data: slice,
-        gymCode: SYSTEM_PLAYLIST_CHUNK_CODE,
-        updatedAt: nowIso,
-      });
-      onProgress?.(Math.min(92, Math.round(((i + 1) / totalChunks) * 85) + 10));
     }
 
     const track: SystemPlaylistTrack = {
@@ -1357,15 +1381,19 @@ export async function deleteSystemPlaylistTrack(
   try {
     await deleteDoc(doc(db, 'fittrack_library', docId));
     if (track.chunkCount && track.chunkCount > 0) {
-      const deletions: Promise<void>[] = [];
-      for (let i = 0; i < track.chunkCount; i++) {
-        const chunkDocId = getLibraryDocId(
-          SYSTEM_PLAYLIST_CHUNK_CODE,
-          `${track.id}_${i}`
-        );
-        deletions.push(deleteDoc(doc(db, 'fittrack_library', chunkDocId)));
+      const BATCH_LIMIT = 400;
+      for (let start = 0; start < track.chunkCount; start += BATCH_LIMIT) {
+        const batch = writeBatch(db);
+        const end = Math.min(track.chunkCount, start + BATCH_LIMIT);
+        for (let i = start; i < end; i++) {
+          const chunkDocId = getLibraryDocId(
+            SYSTEM_PLAYLIST_CHUNK_CODE,
+            `${track.id}_${i}`
+          );
+          batch.delete(doc(db, 'fittrack_library', chunkDocId));
+        }
+        await batch.commit();
       }
-      await Promise.all(deletions);
     }
     await deleteCachedSystemTrackBlob(track.id);
     return { syncedToCloud: true };
@@ -1432,26 +1460,46 @@ export async function resolveSystemPlaylistTrackPlayableSource(
     }
   }
 
-  // 3. Chunked file in Firestore
+  // 3. Chunked file in Firestore (downloaded in memory-safe parallel batches)
   if (track.chunkCount && track.chunkCount > 0 && !isBrowserOffline()) {
     try {
-      const parts: string[] = [];
-      for (let i = 0; i < track.chunkCount; i++) {
-        const chunkDocId = getLibraryDocId(
-          SYSTEM_PLAYLIST_CHUNK_CODE,
-          `${track.id}_${i}`
+      const CONCURRENCY = 5;
+      const chunkStrings: string[] = new Array(track.chunkCount).fill('');
+
+      for (let start = 0; start < track.chunkCount; start += CONCURRENCY) {
+        const end = Math.min(track.chunkCount, start + CONCURRENCY);
+        const indices = Array.from({ length: end - start }, (_, k) => start + k);
+        await Promise.all(
+          indices.map(async (i) => {
+            const chunkDocId = getLibraryDocId(
+              SYSTEM_PLAYLIST_CHUNK_CODE,
+              `${track.id}_${i}`
+            );
+            const snap = await getDoc(doc(db, 'fittrack_library', chunkDocId));
+            if (!snap.exists()) {
+              throw new Error(`Chunk ${i} missing`);
+            }
+            const chunkData = snap.data() as { data?: string };
+            chunkStrings[i] = chunkData.data ?? '';
+          })
         );
-        const snap = await getDoc(doc(db, 'fittrack_library', chunkDocId));
-        if (!snap.exists()) {
-          throw new Error(`Chunk ${i} missing`);
-        }
-        const chunkData = snap.data() as { data?: string };
-        parts.push(chunkData.data ?? '');
       }
+
       const mime =
         track.mimeType ||
         (track.mediaType === 'video' ? 'video/mp4' : 'audio/mpeg');
-      const blob = base64ToBlob(parts.join(''), mime);
+      const allAligned = chunkStrings.every(
+        (s, idx) => idx === chunkStrings.length - 1 || s.length % 4 === 0
+      );
+
+      let blob: Blob;
+      if (allAligned) {
+        const byteChunks = chunkStrings.map((s) => base64ToUint8(s));
+        blob = new Blob(byteChunks, { type: mime });
+      } else {
+        blob = new Blob([base64ToUint8(chunkStrings.join(''))], { type: mime });
+      }
+
       await saveCachedSystemTrackBlob(track.id, blob);
       return { objectUrl: URL.createObjectURL(blob), fallbackUrl: null };
     } catch (error) {
@@ -1464,7 +1512,7 @@ export async function resolveSystemPlaylistTrackPlayableSource(
     }
   }
 
-  // 4. Direct external URL (also try caching silently if CORS allows)
+  // 4. Direct external URL
   if (track.mediaUrl) {
     return { objectUrl: null, fallbackUrl: track.mediaUrl };
   }

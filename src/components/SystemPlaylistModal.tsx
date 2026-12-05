@@ -164,7 +164,7 @@ export function SystemPlaylistModal({
     );
     if (oversized.length > 0 && valid.length === oversized.length) {
       setErrorMsg(
-        `O arquivo ultrapassa o limite de 15 MB por envio (${oversized[0].file.name}). Comprima o arquivo ou adicione por link direto abaixo.`
+        `O arquivo ultrapassa o limite de 100 MB por envio (${oversized[0].file.name}). Comprima o arquivo ou adicione por link direto abaixo.`
       );
       return;
     }
@@ -441,7 +441,7 @@ export function SystemPlaylistModal({
                 : 'Selecionar Músicas e Vídeos do PC'}
             </p>
             <p className="text-xs text-zinc-400 mt-1">
-              MP3, M4A, WAV, OGG, MP4, WEBM ou MOV (até 15 MB por arquivo)
+              MP3, M4A, WAV, OGG, MP4, WEBM ou MOV (até 100 MB por arquivo)
             </p>
             {isUploading && uploadPercent > 0 && (
               <div className="mt-3 w-full max-w-xs mx-auto h-2 rounded-full bg-zinc-800 overflow-hidden">
