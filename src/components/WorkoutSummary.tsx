@@ -13,7 +13,20 @@ interface WorkoutSummaryProps {
   onOpenReminders: () => void;
 }
 
-const PRESET_SECONDS = [60, 90, 120];
+interface TimerPreset {
+  id: string;
+  label: string;
+  seconds: number;
+}
+
+const TIMER_PRESETS: TimerPreset[] = [
+  { id: '60s', label: '60s', seconds: 60 },
+  { id: '90s', label: '90s', seconds: 90 },
+  { id: '120s', label: '120s', seconds: 120 },
+  { id: '1min', label: '1min', seconds: 60 },
+  { id: '2min', label: '2min', seconds: 120 },
+  { id: '3min', label: '3min', seconds: 180 },
+];
 
 function formatTime(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -57,6 +70,7 @@ export function WorkoutSummary({
     .filter((ex) => ex.completed)
     .reduce((acc, ex) => acc + (Number(ex.weight) || 0), 0);
 
+  const [activePresetId, setActivePresetId] = useState<string>('90s');
   const [duration, setDuration] = useState<number>(90);
   const [remaining, setRemaining] = useState<number>(90);
   const [isRunning, setIsRunning] = useState<boolean>(false);
@@ -78,9 +92,10 @@ export function WorkoutSummary({
     return () => window.clearInterval(interval);
   }, [isRunning]);
 
-  const handleSelectPreset = (sec: number) => {
-    setDuration(sec);
-    setRemaining(sec);
+  const handleSelectPreset = (preset: TimerPreset) => {
+    setActivePresetId(preset.id);
+    setDuration(preset.seconds);
+    setRemaining(preset.seconds);
     setIsRunning(false);
     setFinishedAlert(false);
   };
@@ -260,20 +275,20 @@ export function WorkoutSummary({
             </div>
 
             <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-zinc-800/80">
-              {PRESET_SECONDS.map((sec) => {
-                const active = duration === sec;
+              {TIMER_PRESETS.map((preset) => {
+                const active = activePresetId === preset.id;
                 return (
                   <button
-                    key={sec}
+                    key={preset.id}
                     type="button"
-                    onClick={() => handleSelectPreset(sec)}
+                    onClick={() => handleSelectPreset(preset)}
                     className={`min-h-[40px] rounded-lg text-xs font-mono tabular-nums font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
                       active
                         ? 'bg-zinc-900 text-orange-400 border border-orange-500/40'
                         : 'bg-[#0b0c0e] text-zinc-400 border border-zinc-800 hover:text-zinc-200'
                     }`}
                   >
-                    {sec}s
+                    {preset.label}
                   </button>
                 );
               })}
