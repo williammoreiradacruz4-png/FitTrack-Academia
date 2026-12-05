@@ -72,6 +72,10 @@ import { BulkGalleryUploadModal } from './components/BulkGalleryUploadModal';
 import { CreatorAccessModal } from './components/CreatorAccessModal';
 import { GalleryImagePickerModal } from './components/GalleryImagePickerModal';
 import { WorkoutMusicPlayer } from './components/WorkoutMusicPlayer';
+import {
+  SmartWorkoutCalendar,
+  getExercisesForCalendarDay,
+} from './components/SmartWorkoutCalendar';
 
 const PLAN_STORAGE_KEY = 'fittrack_plan_v1';
 const REMINDERS_STORAGE_KEY = 'fittrack_reminders_v1';
@@ -149,7 +153,11 @@ export default function App() {
   const [isCheckingWorkout, setIsCheckingWorkout] = useState(false);
   const [workoutPlan] = useState<WorkoutPlan>(loadInitialPlan);
   const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(loadInitialReminders);
-  const [activeDay, setActiveDay] = useState<DayFilter>('todos');
+  const [todayDateKey, setTodayDateKey] = useState<string>(() => getLocalDateKey());
+  const [activeDay, setActiveDay] = useState<DayFilter>(() => {
+    const initial = loadInitialSession();
+    return initial?.role === 'student' ? getTodayDayId() : 'todos';
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterOption>('Todos');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -163,6 +171,7 @@ export default function App() {
   const [detailsExercise, setDetailsExercise] = useState<Exercise | null>(null);
   const [detailsFromGallery, setDetailsFromGallery] = useState(false);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const [autoResetNotice, setAutoResetNotice] = useState<string | null>(null);
   const [reminderBanner, setReminderBanner] = useState<ActiveReminderBanner | null>(null);
   const [gymMissingInCloud, setGymMissingInCloud] = useState(false);
   const [syncWarning, setSyncWarning] = useState('');
@@ -172,6 +181,7 @@ export default function App() {
   const uploadTargetIdRef = useRef<string | null>(null);
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const autoResetDoneKeyRef = useRef<string>('');
   const exercisesRef = useRef<Exercise[]>(exercises);
   exercisesRef.current = exercises;
 
@@ -204,10 +214,14 @@ export default function App() {
   }, [reminderSettings]);
 
   const handleLogin = (nextSession: UserSession) => {
+    const currentDateKey = getLocalDateKey();
+    setTodayDateKey(currentDateKey);
+    autoResetDoneKeyRef.current = '';
+    setAutoResetNotice(null);
     setSession(nextSession);
     setProfessorTab('workouts');
     setStudentTab('workout');
-    setActiveDay('todos');
+    setActiveDay(nextSession.role === 'student' ? getTodayDayId() : 'todos');
     setSearchQuery('');
     setActiveFilter('Todos');
   };
@@ -218,6 +232,8 @@ export default function App() {
     setGalleryExercises([]);
     setStudentProfile(null);
     setStudentWorkout(null);
+    autoResetDoneKeyRef.current = '';
+    setAutoResetNotice(null);
     setProfessorTab('workouts');
     setStudentTab('workout');
     setActiveDay('todos');
@@ -312,6 +328,111 @@ export default function App() {
       unsubWorkout();
     };
   }, [session?.role, studentCpf]);
+
+  const todayId = useMemo<DayOfWeek>(() => {
+    const parts = todayDateKey.split('-').map(Number);
+    const refDate =
+      parts.length === 3 && !parts.some((n) => Number.isNaN(n))
+        ? new Date(parts[0], parts[1] - 1, parts[2])
+        : new Date();
+    return getTodayDayId(refDate);
+  }, [todayDateKey]);
+
+  // Detect midnight / day turnaround while app is open or resumed from background
+  useEffect(() => {
+    const checkDayTurnaround = () => {
+      const nextDateKey = getLocalDateKey();
+      if (nextDateKey !== todayDateKey) {
+        setTodayDateKey(nextDateKey);
+        if (session?.role === 'student') {
+          setActiveDay(getTodayDayId());
+        }
+      }
+    };
+
+    const interval = window.setInterval(checkDayTurnaround, 30000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkDayTurnaround();
+      }
+    };
+    window.addEventListener('focus', checkDayTurnaround);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', checkDayTurnaround);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [todayDateKey, session?.role]);
+
+  // Automatic daily workout reset ("na virada do treino ele zera automaticamente")
+  useEffect(() => {
+    if (
+      !session ||
+      session.role !== 'student' ||
+      studentCpf.length !== 11 ||
+      !studentWorkout
+    ) {
+      return;
+    }
+
+    const cycleKey = `${studentCpf}:${todayDateKey}`;
+    if (autoResetDoneKeyRef.current === cycleKey) return;
+
+    const localStorageKey = `hardcore_workout_reset_${studentCpf}`;
+    let localResetDate: string | null = null;
+    try {
+      localResetDate = window.localStorage.getItem(localStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
+
+    let recordResetDate = studentWorkout.lastResetDate;
+    if (!recordResetDate && studentWorkout.updatedAt) {
+      const parsed = new Date(studentWorkout.updatedAt);
+      if (!Number.isNaN(parsed.getTime())) {
+        recordResetDate = getLocalDateKey(parsed);
+      }
+    }
+
+    const isNewDayOnCloud = Boolean(
+      recordResetDate && recordResetDate !== todayDateKey
+    );
+    const isNewDayLocal = Boolean(
+      !recordResetDate && localResetDate && localResetDate !== todayDateKey
+    );
+
+    autoResetDoneKeyRef.current = cycleKey;
+    try {
+      window.localStorage.setItem(localStorageKey, todayDateKey);
+    } catch {
+      // Ignore storage errors
+    }
+
+    if (isNewDayOnCloud || isNewDayLocal) {
+      const hadCompleted = studentWorkout.exercises.some((ex) => ex.completed);
+      const resetExercises = studentWorkout.exercises.map((ex) =>
+        ex.completed ? { ...ex, completed: false } : ex
+      );
+
+      if (hadCompleted || studentWorkout.lastResetDate !== todayDateKey) {
+        setStudentWorkout((prev) =>
+          prev
+            ? { ...prev, exercises: resetExercises, lastResetDate: todayDateKey }
+            : prev
+        );
+        void updateStudentWorkoutExercises(studentCpf, resetExercises, todayDateKey);
+      }
+
+      if (hadCompleted) {
+        const dayMeta = DAYS_META.find((d) => d.id === todayId);
+        setAutoResetNotice(
+          `Virada do dia (${dayMeta?.label ?? 'Hoje'}): treino anterior zerado automaticamente.`
+        );
+      }
+    }
+  }, [session, studentCpf, studentWorkout, todayDateKey, todayId]);
 
   // Keep academy name and custom logo synced in real time with Firestore (fittrack_gyms)
   useEffect(() => {
@@ -498,32 +619,26 @@ export default function App() {
   };
 
   const availableDays = useMemo(() => {
-    const base = getDaysForRange(workoutPlan.range);
-    if (isProfessor) return base;
-    const hasSab = activeExercises.some((ex) => ex.days?.includes('sab'));
-    const hasDom = activeExercises.some((ex) => ex.days?.includes('dom'));
-    if (hasDom) return DAYS_META;
-    if (hasSab && base.length < 6) return DAYS_META.slice(0, 6);
-    return base;
-  }, [workoutPlan.range, isProfessor, activeExercises]);
+    if (isProfessor) return getDaysForRange(workoutPlan.range);
+    return DAYS_META;
+  }, [workoutPlan.range, isProfessor]);
 
-  // If user shrinks schedule range (e.g. 7 -> 5 days) while viewing Sáb/Dom, return to Todos
+  // If professor/plan range hides a day, fall back safely
   useEffect(() => {
     if (
       activeDay !== 'todos' &&
       !availableDays.some((d) => d.id === activeDay)
     ) {
-      setActiveDay('todos');
+      setActiveDay(isProfessor ? 'todos' : todayId);
     }
-  }, [activeDay, availableDays]);
+  }, [activeDay, availableDays, isProfessor, todayId]);
 
   const dayScopedExercises = useMemo(() => {
-    const scoped =
-      isProfessor || activeDay === 'todos'
-        ? activeExercises
-        : activeExercises.filter((ex) => ex.days?.includes(activeDay));
+    const scoped = isProfessor
+      ? activeExercises
+      : getExercisesForCalendarDay(activeExercises, todayId);
     return sortExercisesAlphabetically(scoped);
-  }, [isProfessor, activeExercises, activeDay]);
+  }, [isProfessor, activeExercises, todayId]);
 
   const filteredExercises = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
@@ -551,11 +666,20 @@ export default function App() {
   );
 
   const libraryFilterTabs = useMemo<FilterOption[]>(() => {
+    if (!isProfessor) {
+      const present = new Set(dayScopedExercises.map((ex) => ex.muscle));
+      const groups = MUSCLE_GROUPS.filter((g) => present.has(g));
+      return groups.length > 0 ? ['Todos', ...groups] : ['Todos'];
+    }
     if (isProfessor && unassignedCount > 0) {
       return ['Todos', UNASSIGNED_MUSCLE, ...MUSCLE_GROUPS];
     }
     return FILTER_OPTIONS;
-  }, [isProfessor, unassignedCount]);
+  }, [isProfessor, unassignedCount, dayScopedExercises]);
+
+  useEffect(() => {
+    setActiveFilter('Todos');
+  }, [activeDay]);
 
   useEffect(() => {
     if (activeFilter === UNASSIGNED_MUSCLE && unassignedCount === 0) {
@@ -563,13 +687,15 @@ export default function App() {
     }
   }, [activeFilter, unassignedCount]);
 
-  const currentDayMeta =
-    activeDay === 'todos'
-      ? null
-      : (DAYS_META.find((d) => d.id === activeDay) ?? null);
+  const currentDayMeta = useMemo(
+    () =>
+      isProfessor
+        ? null
+        : (DAYS_META.find((d) => d.id === todayId) ?? null),
+    [isProfessor, todayId]
+  );
 
-  const currentDayPlan =
-    activeDay === 'todos' ? null : workoutPlan.days[activeDay];
+  const currentDayPlan = isProfessor ? null : workoutPlan.days[todayId];
 
   const applyExerciseMutation = (
     updater: (list: Exercise[]) => Exercise[],
@@ -596,8 +722,15 @@ export default function App() {
     }
     if (!studentCpf || !studentWorkout) return;
     const nextList = updater(studentWorkout.exercises);
-    setStudentWorkout((prev) => (prev ? { ...prev, exercises: nextList } : prev));
-    void updateStudentWorkoutExercises(studentCpf, nextList);
+    setStudentWorkout((prev) =>
+      prev ? { ...prev, exercises: nextList, lastResetDate: todayDateKey } : prev
+    );
+    try {
+      window.localStorage.setItem(`hardcore_workout_reset_${studentCpf}`, todayDateKey);
+    } catch {
+      // Ignore storage errors
+    }
+    void updateStudentWorkoutExercises(studentCpf, nextList, todayDateKey);
   };
 
   const handleToggleComplete = (id: string) => {
@@ -654,15 +787,17 @@ export default function App() {
   const handleResetChecks = () => {
     if (completedCount === 0) return;
     const snapshot = activeExercises;
-    if (activeDay === 'todos') {
+    if (isProfessor) {
       applyExerciseMutation((list) =>
         list.map((ex) => ({ ...ex, completed: false }))
       );
-      showUndoToast('Marcações do dia zeradas.', snapshot);
+      showUndoToast('Marcações zeradas.', snapshot);
     } else {
       applyExerciseMutation((list) =>
         list.map((ex) =>
-          ex.days?.includes(activeDay) ? { ...ex, completed: false } : ex
+          !ex.days || ex.days.length === 0 || ex.days.includes(todayId)
+            ? { ...ex, completed: false }
+            : ex
         )
       );
       showUndoToast(`Marcações de ${currentDayMeta?.short ?? 'hoje'} zeradas.`, snapshot);
@@ -1177,21 +1312,6 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {reminderBanner.targetDay &&
-                  availableDays.some((d) => d.id === reminderBanner.targetDay) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (reminderBanner.targetDay) {
-                          setActiveDay(reminderBanner.targetDay);
-                        }
-                        setReminderBanner(null);
-                      }}
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 text-xs font-bold whitespace-nowrap cursor-pointer"
-                    >
-                      Ver treino
-                    </button>
-                  )}
                 <button
                   type="button"
                   onClick={() => setReminderBanner(null)}
@@ -1203,79 +1323,36 @@ export default function App() {
               </div>
             </div>
           )}
-          {/* Weekly Plan Strip (Student only) */}
+          {/* Auto-Reset Daily Banner (Student only) */}
+          {!isProfessor && autoResetNotice && (
+            <div
+              role="status"
+              className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-200"
+            >
+              <span>{autoResetNotice}</span>
+              <button
+                type="button"
+                onClick={() => setAutoResetNotice(null)}
+                aria-label="Fechar aviso de virada do treino"
+                className="p-1 text-emerald-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Smart Weekly Calendar (Student only — strictly 1 day unlocked at a time) */}
           {!isProfessor && (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <div
-                  role="tablist"
-                  aria-label="Dias do plano semanal"
-                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 flex-1 min-w-0"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeDay === 'todos'}
-                    onClick={() => setActiveDay('todos')}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
-                      activeDay === 'todos'
-                        ? 'bg-zinc-100 text-zinc-950 font-bold'
-                        : 'bg-[#14161a] text-zinc-300 border border-zinc-800 hover:border-zinc-700 hover:text-zinc-100'
-                    }`}
-                  >
-                    Geral
-                  </button>
-
-                  {availableDays.map((day) => {
-                    const isActive = activeDay === day.id;
-                    const dayPlan = workoutPlan.days[day.id];
-                    const isRest = dayPlan.mode === 'descanso';
-                    return (
-                      <button
-                        key={day.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        onClick={() => setActiveDay(day.id)}
-                        className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
-                          isActive
-                            ? 'bg-orange-500 text-zinc-950 font-bold'
-                            : isRest
-                              ? 'bg-[#14161a] text-zinc-500 border border-zinc-800/80 hover:text-zinc-300'
-                              : 'bg-[#14161a] text-zinc-300 border border-zinc-800 hover:border-zinc-700 hover:text-zinc-100'
-                        }`}
-                      >
-                        {day.short}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Active Day Focus Banner (Student only) */}
-              {currentDayMeta && (
-                <div className="bg-[#14161a] border border-zinc-800 rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-xs text-zinc-400">
-                      <span>{currentDayMeta.label}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {`${dayScopedExercises.length} exercício${dayScopedExercises.length === 1 ? '' : 's'} prescrito${dayScopedExercises.length === 1 ? '' : 's'}`}
-                      </span>
-                    </div>
-                    <p className="text-base font-bold text-orange-400 mt-0.5 truncate">
-                      {dayScopedExercises.length > 0
-                        ? Array.from(new Set(dayScopedExercises.map((e) => e.muscle))).join(' + ')
-                        : 'Descanso'}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </>
+            <SmartWorkoutCalendar
+              exercises={activeExercises}
+              todayId={todayId}
+              todayDateKey={todayDateKey}
+            />
           )}
 
           {/* Search & Muscle Filters */}
-          <div className="space-y-3">
+          {(isProfessor || dayScopedExercises.length > 0) && (
+            <div className="space-y-3">
             <div className="relative">
               <Search
                 className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1332,6 +1409,7 @@ export default function App() {
               })}
             </div>
           </div>
+          )}
 
           {isProfessor && !isCreator && unassignedCount > 0 && (
             <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -1383,7 +1461,7 @@ export default function App() {
                   key={exercise.id}
                   exercise={exercise}
                   isProfessor={Boolean(isProfessor)}
-                  showAssignedDays={!isProfessor && activeDay === 'todos'}
+                  showAssignedDays={false}
                   onSelectExercise={(ex) => {
                     setDetailsFromGallery(false);
                     setDetailsExercise(ex);
@@ -1407,17 +1485,15 @@ export default function App() {
                 <Dumbbell className="w-6 h-6" aria-hidden="true" />
               </div>
               <h3 className="text-base font-semibold text-zinc-100">
-                {currentDayPlan?.mode === 'descanso'
-                  ? `Descanso em ${currentDayMeta?.label}`
+                {!isProfessor && dayScopedExercises.length === 0
+                  ? `Descanso hoje (${currentDayMeta?.label ?? 'Hoje'})`
                   : 'Nenhum exercício encontrado'}
               </h3>
               <p className="text-sm text-zinc-400 mt-1 max-w-sm mx-auto">
                 {searchQuery || activeFilter !== 'Todos'
                   ? 'Tente limpar a busca ou selecionar outro grupo muscular.'
-                  : !isProfessor && activeDay !== 'todos' && currentDayPlan
-                    ? currentDayPlan.mode === 'descanso'
-                      ? 'Hoje é dia de descanso programado na sua ficha semanal.'
-                      : `Ainda não há exercícios vinculados para ${currentDayMeta?.label}.`
+                  : !isProfessor && dayScopedExercises.length === 0
+                    ? 'Hoje é dia de descanso programado no seu Calendário Inteligente. O próximo treino será liberado automaticamente no dia certo!'
                     : isCreator
                       ? 'Adicione seu primeiro exercício para disponibilizar na Galeria Global.'
                       : isProfessor

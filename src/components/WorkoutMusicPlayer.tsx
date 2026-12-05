@@ -5,6 +5,8 @@ import {
   FolderOpen,
   Headphones,
   ListMusic,
+  Maximize2,
+  Minimize2,
   Music2,
   Pause,
   Play,
@@ -13,6 +15,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+
+const PLAYER_MINIMIZED_STORAGE_KEY = 'hardcore_player_minimized_v1';
+
+function loadInitialMinimized(): boolean {
+  try {
+    return window.localStorage.getItem(PLAYER_MINIMIZED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 interface LocalTrack {
   id: string;
@@ -106,6 +118,7 @@ function parseMusicStreamUrl(raw: string): ExternalEmbed | null {
 
 export function WorkoutMusicPlayer() {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isMinimized, setIsMinimized] = useState<boolean>(loadInitialMinimized);
   const [localTracks, setLocalTracks] = useState<LocalTrack[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -116,6 +129,17 @@ export function WorkoutMusicPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const tracksRef = useRef<LocalTrack[]>([]);
   tracksRef.current = localTracks;
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        PLAYER_MINIMIZED_STORAGE_KEY,
+        isMinimized ? 'true' : 'false'
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isMinimized]);
 
   // Cleanup blob object URLs on unmount
   useEffect(() => {
@@ -255,13 +279,29 @@ export function WorkoutMusicPlayer() {
         }`
       : 'MP3 Offline ou Spotify / YouTube';
 
+  const handleMinimize = () => {
+    setIsDrawerOpen(false);
+    setIsMinimized(true);
+  };
+
+  const handleRestore = () => {
+    setIsMinimized(false);
+  };
+
+  const isDrawerVisible = isDrawerOpen && !isMinimized;
+
   return (
     <div className="no-print">
-      {/* Expandable Playlist Drawer */}
-      {isDrawerOpen && (
+      {/* Expandable Playlist Drawer (kept mounted offscreen while an external embed is active so playback isn't interrupted when minimized) */}
+      {(isDrawerVisible || Boolean(externalEmbed)) && (
         <section
           aria-label="Player de Treino HardCore"
-          className="fixed bottom-16 left-0 right-0 z-40 bg-[#14161a]/98 backdrop-blur-md border-t border-zinc-800 shadow-2xl shadow-black/80"
+          aria-hidden={!isDrawerVisible}
+          className={
+            isDrawerVisible
+              ? 'fixed bottom-16 left-0 right-0 z-40 bg-[#14161a]/98 backdrop-blur-md border-t border-zinc-800 shadow-2xl shadow-black/80'
+              : 'fixed -left-[9999px] bottom-0 w-[320px] h-[170px] opacity-0 pointer-events-none overflow-hidden'
+          }
         >
           <div className="max-w-4xl mx-auto p-4 sm:p-5 max-h-[62vh] overflow-y-auto space-y-3.5">
             <div className="flex items-center justify-between gap-3">
@@ -279,14 +319,26 @@ export function WorkoutMusicPlayer() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setIsDrawerOpen(false)}
-                aria-label="Fechar player de música"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70 cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleMinimize}
+                  aria-label="Minimizar player de música"
+                  title="Minimizar player"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70 cursor-pointer"
+                >
+                  <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsDrawerOpen(false)}
+                  aria-label="Fechar player de música"
+                  title="Fechar gaveta"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             {streamError && (
@@ -414,53 +466,20 @@ export function WorkoutMusicPlayer() {
         </section>
       )}
 
-      {/* Fixed Bottom Mini-Player Bar */}
-      <div
-        role="region"
-        aria-label="Mini-player de treino"
-        className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#14161a]/95 backdrop-blur-md border-t-2 border-emerald-500/80 shadow-[0_-6px_20px_rgba(0,0,0,0.55)]"
-      >
-        <div className="max-w-6xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setIsDrawerOpen((prev) => !prev)}
-            className="flex-1 min-w-0 text-left flex items-center gap-2.5 cursor-pointer py-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-          >
-            <span className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
-              <Music2 className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs sm:text-sm font-bold text-zinc-100 truncate">
-                {barTitle}
-              </span>
-              <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-400 truncate">
-                <span className="truncate">{barSubtitle}</span>
-                {isDrawerOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                ) : (
-                  <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                )}
-              </span>
-            </span>
-          </button>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handlePrevTrack}
-              aria-label="Música anterior"
-              title="Anterior"
-              className="w-9 h-9 rounded-full bg-[#0b0c0e] border border-zinc-700 hover:border-zinc-500 text-zinc-200 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <SkipBack className="w-4 h-4" aria-hidden="true" />
-            </button>
-
+      {/* Compact Floating Dock (Minimized Mode) OR Fixed Bottom Mini-Player Bar */}
+      {isMinimized ? (
+        <div
+          role="region"
+          aria-label="Mini-player minimizado"
+          className="fixed bottom-4 right-4 z-40 flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#14161a]/95 backdrop-blur-md border border-emerald-500/55 shadow-2xl shadow-black/80"
+        >
+          {localTracks.length > 0 && (
             <button
               type="button"
               onClick={handleTogglePlayPause}
               aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
               title={isPlaying ? 'Pausar' : 'Tocar'}
-              className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 flex items-center justify-center transition-colors cursor-pointer shadow-sm"
+              className="w-9 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               {isPlaying ? (
                 <Pause className="w-4 h-4 fill-current" aria-hidden="true" />
@@ -468,33 +487,120 @@ export function WorkoutMusicPlayer() {
                 <Play className="w-4 h-4 fill-current ml-0.5" aria-hidden="true" />
               )}
             </button>
+          )}
 
-            <button
-              type="button"
-              onClick={handleNextTrack}
-              aria-label="Próxima música"
-              title="Próxima"
-              className="w-9 h-9 rounded-full bg-[#0b0c0e] border border-zinc-700 hover:border-zinc-500 text-zinc-200 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <SkipForward className="w-4 h-4" aria-hidden="true" />
-            </button>
-
+          <button
+            type="button"
+            onClick={handleRestore}
+            aria-label="Restaurar player de música"
+            title="Expandir player de música"
+            className="h-9 px-3 rounded-xl bg-[#0b0c0e] hover:bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <span className="relative flex items-center justify-center">
+              <Headphones className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+              {(isPlaying || Boolean(externalEmbed)) && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse"
+                />
+              )}
+            </span>
+            <span>Música</span>
+            <Maximize2 className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+          </button>
+        </div>
+      ) : (
+        <div
+          role="region"
+          aria-label="Mini-player de treino"
+          className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#14161a]/95 backdrop-blur-md border-t-2 border-emerald-500/80 shadow-[0_-6px_20px_rgba(0,0,0,0.55)]"
+        >
+          <div className="max-w-6xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setIsDrawerOpen((prev) => !prev)}
-              aria-label={isDrawerOpen ? 'Fechar playlist' : 'Abrir playlist'}
-              title="Abrir Playlist"
-              className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
-                isDrawerOpen
-                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                  : 'bg-[#0b0c0e] border-zinc-700 hover:border-zinc-500 text-zinc-200'
-              }`}
+              className="flex-1 min-w-0 text-left flex items-center gap-2.5 cursor-pointer py-1 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
             >
-              <ListMusic className="w-4 h-4" aria-hidden="true" />
+              <span className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+                <Music2 className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs sm:text-sm font-bold text-zinc-100 truncate">
+                  {barTitle}
+                </span>
+                <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-400 truncate">
+                  <span className="truncate">{barSubtitle}</span>
+                  {isDrawerOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                </span>
+              </span>
             </button>
+
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handlePrevTrack}
+                aria-label="Música anterior"
+                title="Anterior"
+                className="w-9 h-9 rounded-full bg-[#0b0c0e] border border-zinc-700 hover:border-zinc-500 text-zinc-200 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <SkipBack className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTogglePlayPause}
+                aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
+                title={isPlaying ? 'Pausar' : 'Tocar'}
+                className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 flex items-center justify-center transition-colors cursor-pointer shadow-sm"
+              >
+                {isPlaying ? (
+                  <Pause className="w-4 h-4 fill-current" aria-hidden="true" />
+                ) : (
+                  <Play className="w-4 h-4 fill-current ml-0.5" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleNextTrack}
+                aria-label="Próxima música"
+                title="Próxima"
+                className="w-9 h-9 rounded-full bg-[#0b0c0e] border border-zinc-700 hover:border-zinc-500 text-zinc-200 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <SkipForward className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsDrawerOpen((prev) => !prev)}
+                aria-label={isDrawerOpen ? 'Fechar playlist' : 'Abrir playlist'}
+                title="Abrir Playlist"
+                className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
+                  isDrawerOpen
+                    ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                    : 'bg-[#0b0c0e] border-zinc-700 hover:border-zinc-500 text-zinc-200'
+                }`}
+              >
+                <ListMusic className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleMinimize}
+                aria-label="Minimizar player"
+                title="Minimizar player"
+                className="w-9 h-9 rounded-full bg-[#0b0c0e] border border-zinc-700 hover:border-zinc-500 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <Minimize2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <audio
         ref={audioRef}

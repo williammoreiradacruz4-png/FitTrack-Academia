@@ -711,6 +711,26 @@ export function PhysicalAssessmentView({
     updateDraftField(ex, { days: nextDays });
   };
 
+  const applySchedulePresetToSelected = (days: DayOfWeek[]) => {
+    const targets =
+      libraryMuscleFilter === 'Todos'
+        ? libraryExercises
+        : filteredLibraryExercises;
+    const targetIds = new Set(targets.map((ex) => ex.id));
+
+    setDraftByExerciseId((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      Object.keys(next).forEach((id) => {
+        if (next[id]?.selected && targetIds.has(id)) {
+          next[id] = { ...next[id], days: [...days] };
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  };
+
   const handleReleaseWorkout = async () => {
     setWorkoutErrorMsg('');
     setWorkoutReleasedMsg('');
@@ -763,6 +783,7 @@ export function PhysicalAssessmentView({
         exercises: chosenExercises,
         releasedAt: nowIso,
         updatedAt: nowIso,
+        lastResetDate: getLocalDateKey(),
         professorName,
       });
 
@@ -2089,6 +2110,34 @@ export function PhysicalAssessmentView({
                 </button>
               ))}
             </div>
+
+            {selectedLibraryCount > 0 && (
+              <div className="rounded-xl bg-[#0b0c0e] border border-zinc-800 px-3 py-2.5 space-y-2">
+                <p className="text-[11px] text-zinc-400">
+                  Calendário Inteligente · aplicar frequência aos marcados
+                  {libraryMuscleFilter !== 'Todos' ? ` (${libraryMuscleFilter})` : ''}:
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: '2x (Seg/Qui)', days: ['seg', 'qui'] as DayOfWeek[] },
+                    { label: '3x (Seg/Qua/Sex)', days: ['seg', 'qua', 'sex'] as DayOfWeek[] },
+                    { label: '4x (Seg/Ter/Qui/Sex)', days: ['seg', 'ter', 'qui', 'sex'] as DayOfWeek[] },
+                    { label: '5x (Seg–Sex)', days: ['seg', 'ter', 'qua', 'qui', 'sex'] as DayOfWeek[] },
+                    { label: '6x (Seg–Sáb)', days: ['seg', 'ter', 'qua', 'qui', 'sex', 'sab'] as DayOfWeek[] },
+                    { label: '7x (Todos)', days: ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'] as DayOfWeek[] },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => applySchedulePresetToSelected(preset.days)}
+                      className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#14161a] border border-zinc-700 hover:border-orange-500/60 hover:text-orange-300 text-[11px] font-medium text-zinc-200 transition-colors cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">

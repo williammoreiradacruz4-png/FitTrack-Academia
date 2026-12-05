@@ -176,6 +176,40 @@ export function getTodayDayId(date = new Date()): DayOfWeek {
   return map[date.getDay()];
 }
 
+export interface WeekCalendarDay extends DayMeta {
+  dateKey: string;
+  dayNumber: string;
+  monthNumber: string;
+  isToday: boolean;
+}
+
+export function getCurrentWeekDates(referenceDate = new Date()): WeekCalendarDay[] {
+  const localMidnight = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  // Monday-first week index: Mon=0 .. Sun=6
+  const jsDay = localMidnight.getDay();
+  const mondayOffset = jsDay === 0 ? -6 : 1 - jsDay;
+  const monday = new Date(localMidnight);
+  monday.setDate(localMidnight.getDate() + mondayOffset);
+  const todayKey = getLocalDateKey(localMidnight);
+
+  return DAYS_META.map((meta, idx) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + idx);
+    const dateKey = getLocalDateKey(d);
+    return {
+      ...meta,
+      dateKey,
+      dayNumber: String(d.getDate()).padStart(2, '0'),
+      monthNumber: String(d.getMonth() + 1).padStart(2, '0'),
+      isToday: dateKey === todayKey,
+    };
+  });
+}
+
 export function isTimeBasedExercise(muscle: ExerciseMuscle, name: string): boolean {
   if (muscle === 'Cardio') return true;
   if (muscle !== 'Abdômen') return false;
@@ -286,6 +320,7 @@ export interface StudentWorkoutRecord {
   exercises: Exercise[];
   releasedAt: string;
   updatedAt: string;
+  lastResetDate?: string;
   professorName?: string;
 }
 

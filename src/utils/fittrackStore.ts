@@ -21,6 +21,7 @@ import {
   PhysicalAssessment,
   StudentProfile,
   StudentWorkoutRecord,
+  getLocalDateKey,
   normalizeAcademyCode,
   normalizeCpf,
   sortExercisesAlphabetically,
@@ -711,7 +712,8 @@ export async function saveStudentWorkout(
 
 export async function updateStudentWorkoutExercises(
   rawCpf: string,
-  exercises: Exercise[]
+  exercises: Exercise[],
+  lastResetDate?: string
 ): Promise<void> {
   const cpf = normalizeCpf(rawCpf);
   if (cpf.length !== 11 || isBrowserOffline()) return;
@@ -720,6 +722,7 @@ export async function updateStudentWorkoutExercises(
   try {
     await updateDoc(doc(db, 'fittrack_student_workouts', cpf), {
       exercises: cleanExercises,
+      lastResetDate: lastResetDate ?? getLocalDateKey(),
       updatedAt: new Date().toISOString(),
     });
   } catch (error) {
