@@ -343,6 +343,23 @@ export interface SystemPlaylistTrack {
   createdAt: string;
 }
 
+export type AcademyBannerTag =
+  | 'Promoção'
+  | 'Aviso Importante'
+  | 'Evento / Aulão'
+  | 'Novidade';
+
+export interface AcademyBanner {
+  id: string;
+  gymCode: string;
+  tag: AcademyBannerTag;
+  title: string;
+  description?: string;
+  imageUrl: string;
+  linkUrl?: string;
+  createdAt: string;
+}
+
 export interface UserSession {
   role: UserRole;
   name: string;

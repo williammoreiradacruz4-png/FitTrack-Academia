@@ -15,6 +15,7 @@ import {
 import { db, logFirestoreError, OperationType } from '../lib/firebase';
 import {
   Academy,
+  AcademyBanner,
   Exercise,
   ExerciseMuscle,
   GALLERY_GYM_CODE,
@@ -1518,5 +1519,107 @@ export async function resolveSystemPlaylistTrackPlayableSource(
   }
 
   return { objectUrl: null, fallbackUrl: null };
+}
+
+/* ==================== fittrack_library (Banners & Promoções da Academia) ==================== */
+
+function getBannerGymKey(rawGymCode: string): string {
+  const cleanCode = normalizeAcademyCode(rawGymCode);
+  return cleanCode ? `${cleanCode}::BANNER` : '';
+}
+
+function getBannerDocId(rawGymCode: string, bannerId: string): string {
+  const cleanCode = normalizeAcademyCode(rawGymCode);
+  return `${cleanCode}__BANNER_${bannerId}`;
+}
+
+export async function saveAcademyBanner(
+  rawGymCode: string,
+  banner: AcademyBanner
+): Promise<{ syncedToCloud: boolean }> {
+  const cleanCode = normalizeAcademyCode(rawGymCode);
+  const bannerGymKey = getBannerGymKey(cleanCode);
+  if (!cleanCode || !bannerGymKey || !banner.id || isBrowserOffline()) {
+    return { syncedToCloud: false };
+  }
+
+  const docId = getBannerDocId(cleanCode, banner.id);
+  const payload = sanitizeForFirestore({
+    ...banner,
+    gymCode: bannerGymKey,
+    academyCode: cleanCode,
+    updatedAt: new Date().toISOString(),
+  });
+
+  try {
+    await setDoc(doc(db, 'fittrack_library', docId), payload);
+    return { syncedToCloud: true };
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, `fittrack_library/${docId}`);
+    return { syncedToCloud: false };
+  }
+}
+
+export async function deleteAcademyBanner(
+  rawGymCode: string,
+  bannerId: string
+): Promise<{ syncedToCloud: boolean }> {
+  const cleanCode = normalizeAcademyCode(rawGymCode);
+  if (!cleanCode || !bannerId || isBrowserOffline()) {
+    return { syncedToCloud: false };
+  }
+
+  const docId = getBannerDocId(cleanCode, bannerId);
+  try {
+    await deleteDoc(doc(db, 'fittrack_library', docId));
+    return { syncedToCloud: true };
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, `fittrack_library/${docId}`);
+    return { syncedToCloud: false };
+  }
+}
+
+export function subscribeAcademyBanners(
+  rawGymCode: string,
+  onUpdate: (banners: AcademyBanner[]) => void
+): Unsubscribe {
+  const cleanCode = normalizeAcademyCode(rawGymCode);
+  const bannerGymKey = getBannerGymKey(cleanCode);
+  if (!cleanCode || !bannerGymKey) {
+    onUpdate([]);
+    return () => undefined;
+  }
+
+  const q = query(
+    collection(db, 'fittrack_library'),
+    where('gymCode', '==', bannerGymKey)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AcademyBanner[] = [];
+      snap.forEach((docSnap) => {
+        const raw = docSnap.data() as AcademyBanner & { academyCode?: string };
+        if (raw && raw.id && raw.title && raw.imageUrl) {
+          list.push({
+            id: raw.id,
+            gymCode: raw.academyCode || cleanCode,
+            tag: raw.tag || 'Promoção',
+            title: raw.title,
+            description: raw.description,
+            imageUrl: raw.imageUrl,
+            linkUrl: raw.linkUrl,
+            createdAt: raw.createdAt || '',
+          });
+        }
+      });
+      list.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+      onUpdate(list);
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, 'fittrack_library');
+    }
+  );
 }
 

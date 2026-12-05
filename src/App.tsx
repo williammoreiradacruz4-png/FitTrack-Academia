@@ -5,6 +5,7 @@ import {
   Dumbbell,
   FolderOpen,
   Images,
+  Megaphone,
   Music2,
   Plus,
   Search,
@@ -14,6 +15,7 @@ import {
 import { DEFAULT_EXERCISES } from './data/defaultExercises';
 import {
   Academy,
+  AcademyBanner,
   DAYS_META,
   DEFAULT_REMINDERS,
   DEFAULT_WORKOUT_PLAN,
@@ -46,6 +48,7 @@ import {
   importGalleryExercisesToGym,
   saveBulkLibraryExercises,
   saveLibraryExercise,
+  subscribeAcademyBanners,
   subscribeAcademyByCode,
   subscribeGlobalGallery,
   subscribeLibraryByGym,
@@ -74,6 +77,8 @@ import { CreatorAccessModal } from './components/CreatorAccessModal';
 import { GalleryImagePickerModal } from './components/GalleryImagePickerModal';
 import { WorkoutMusicPlayer } from './components/WorkoutMusicPlayer';
 import { SystemPlaylistModal } from './components/SystemPlaylistModal';
+import { PromoBannerCarousel } from './components/PromoBannerCarousel';
+import { BannerManagerModal } from './components/BannerManagerModal';
 import {
   SmartWorkoutCalendar,
   getExercisesForCalendarDay,
@@ -150,6 +155,7 @@ export default function App() {
   const [studentTab, setStudentTab] = useState<StudentTab>('workout');
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [galleryExercises, setGalleryExercises] = useState<Exercise[]>([]);
+  const [academyBanners, setAcademyBanners] = useState<AcademyBanner[]>([]);
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(null);
   const [studentWorkout, setStudentWorkout] = useState<StudentWorkoutRecord | null>(null);
   const [isCheckingWorkout, setIsCheckingWorkout] = useState(false);
@@ -165,6 +171,7 @@ export default function App() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isSystemPlaylistOpen, setIsSystemPlaylistOpen] = useState(false);
+  const [isBannerModalOpen, setIsBannerModalOpen] = useState(false);
   const [isCreatorAccessOpen, setIsCreatorAccessOpen] = useState(false);
   const [isRemindersModalOpen, setIsRemindersModalOpen] = useState(false);
   const [isLinkAcademyModalOpen, setIsLinkAcademyModalOpen] = useState(false);
@@ -233,6 +240,7 @@ export default function App() {
     setSession(null);
     setExercises([]);
     setGalleryExercises([]);
+    setAcademyBanners([]);
     setStudentProfile(null);
     setStudentWorkout(null);
     autoResetDoneKeyRef.current = '';
@@ -245,6 +253,7 @@ export default function App() {
     setIsModalOpen(false);
     setIsBulkModalOpen(false);
     setIsSystemPlaylistOpen(false);
+    setIsBannerModalOpen(false);
     setIsCreatorAccessOpen(false);
     setIsRemindersModalOpen(false);
     setIsQrModalOpen(false);
@@ -332,6 +341,29 @@ export default function App() {
       unsubWorkout();
     };
   }, [session?.role, studentCpf]);
+
+  const activeBannerGymCode = normalizeAcademyCode(
+    session?.academyCode ??
+      studentProfile?.academyCode ??
+      (isProfessor && !isCreator ? session?.identifier ?? '' : '')
+  );
+
+  // Real-time onSnapshot subscription for Academy Promo & Announcement Banners
+  useEffect(() => {
+    if (!session || isCreator || !activeBannerGymCode) {
+      setAcademyBanners([]);
+      return;
+    }
+
+    const unsubscribeBanners = subscribeAcademyBanners(
+      activeBannerGymCode,
+      (banners) => setAcademyBanners(banners)
+    );
+
+    return () => {
+      unsubscribeBanners();
+    };
+  }, [session, isCreator, activeBannerGymCode]);
 
   const todayId = useMemo<DayOfWeek>(() => {
     const parts = todayDateKey.split('-').map(Number);
@@ -1074,6 +1106,8 @@ export default function App() {
           onLogout={handleLogout}
         />
 
+      {!isCreator && <PromoBannerCarousel banners={academyBanners} />}
+
       {(gymMissingInCloud || syncWarning) && (
         <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-3 space-y-2">
           {gymMissingInCloud && (
@@ -1156,7 +1190,7 @@ export default function App() {
       ) : isProfessor ? (
         <nav
           aria-label="Painel do professor"
-          className="max-w-6xl mx-auto px-4 sm:px-6 pt-4"
+          className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 flex flex-wrap items-center justify-between gap-2.5"
         >
           <div
             role="tablist"
@@ -1209,6 +1243,17 @@ export default function App() {
               <span>Avaliação Física</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setIsBannerModalOpen(true)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#22c55e]/15 border border-[#22c55e]/45 hover:bg-[#22c55e]/25 text-[#22c55e] text-xs font-bold inline-flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer"
+          >
+            <Megaphone className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              Promoções & Banners{academyBanners.length > 0 ? ` (${academyBanners.length})` : ''}
+            </span>
+          </button>
         </nav>
       ) : (
         <nav
@@ -1727,13 +1772,22 @@ export default function App() {
     </div>
 
     {isProfessor && !isCreator && (
-      <QrCodeModal
-        isOpen={isQrModalOpen}
-        academyCode={session.academyCode ?? session.identifier}
-        academyName={session.academyName ?? session.name}
-        academyLogo={session.academyLogo}
-        onClose={() => setIsQrModalOpen(false)}
-      />
+      <>
+        <QrCodeModal
+          isOpen={isQrModalOpen}
+          academyCode={session.academyCode ?? session.identifier}
+          academyName={session.academyName ?? session.name}
+          academyLogo={session.academyLogo}
+          onClose={() => setIsQrModalOpen(false)}
+        />
+        <BannerManagerModal
+          isOpen={isBannerModalOpen}
+          academyCode={professorGymCode}
+          academyName={session.academyName ?? session.name}
+          banners={academyBanners}
+          onClose={() => setIsBannerModalOpen(false)}
+        />
+      </>
     )}
     </>
   );
