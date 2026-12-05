@@ -19,6 +19,11 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
           'assets/aistudio/WhatsApp_Image_2026-12-03_at_06.21.55_8286a817.jpeg',
           'assets/aistudio/b6696157-f75d-4d99-9994-726bfad8e8f5_82dea700.png',
+          'media/hardcore-phonk-drive.mp3',
+          'media/hardcore-synthwave-power.mp3',
+          'media/hardcore-cardio-hiit.mp3',
+          'media/hardcore-treino-foco.mp4',
+          'media/hardcore-cardio-mix.mp4',
         ],
         manifest: {
           id: '/',
@@ -59,7 +64,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2,mp3,mp4}'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -341,6 +341,7 @@ export default function App() {
   // Detect midnight / day turnaround while app is open or resumed from background
   useEffect(() => {
     const checkDayTurnaround = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const nextDateKey = getLocalDateKey();
       if (nextDateKey !== todayDateKey) {
         setTodayDateKey(nextDateKey);
