@@ -325,6 +325,23 @@ export interface StudentWorkoutRecord {
 }
 
 export const GALLERY_GYM_CODE = 'FITTRACK-GALERIA';
+export const SYSTEM_PLAYLIST_GYM_CODE = 'FITTRACK-PLAYLIST';
+export const SYSTEM_PLAYLIST_CHUNK_CODE = 'FITTRACK-PLAYLIST-CHUNK';
+
+export type SystemPlaylistMediaKind = 'audio' | 'video';
+
+export interface SystemPlaylistTrack {
+  id: string;
+  name: string;
+  subtitle: string;
+  mediaType: SystemPlaylistMediaKind;
+  mediaUrl?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  chunkCount?: number;
+  hidden?: boolean;
+  createdAt: string;
+}
 
 export interface UserSession {
   role: UserRole;

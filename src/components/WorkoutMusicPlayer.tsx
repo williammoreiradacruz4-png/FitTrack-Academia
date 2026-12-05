@@ -11,19 +11,20 @@ import {
   Headphones,
   Link2,
   ListMusic,
+  Lock,
   Maximize2,
   Minimize2,
   Music2,
   Pause,
   Play,
   Repeat,
-  RotateCcw,
   SkipBack,
   SkipForward,
   Trash2,
   Video,
   X,
 } from 'lucide-react';
+import { SystemPlaylistTrack } from '../types/workout';
 import {
   BUILT_IN_SYSTEM_PLAYLIST,
   PlaylistMediaKind,
@@ -32,26 +33,17 @@ import {
   cacheSystemMediaAssetsOffline,
   clearStoredAudioPlaylist,
   deleteStoredPlaylistTrack,
+  listCachedSystemTrackIds,
   loadStoredAudioPlaylist,
   resolveCachedSystemMediaUrl,
 } from '../utils/audioPlaylistStorage';
+import {
+  resolveSystemPlaylistTrackPlayableSource,
+  subscribeSystemPlaylist,
+} from '../utils/fittrackStore';
 
 const PLAYER_MINIMIZED_STORAGE_KEY = 'hardcore_player_minimized_v1';
 const PLAYER_INDEX_STORAGE_KEY = 'hardcore_player_index_v1';
-const HIDDEN_SYSTEM_TRACKS_STORAGE_KEY = 'hardcore_hidden_system_tracks_v1';
-
-function loadInitialHiddenSystemIds(): string[] {
-  try {
-    const raw = window.localStorage.getItem(HIDDEN_SYSTEM_TRACKS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 function loadInitialMinimized(): boolean {
   try {
@@ -78,6 +70,7 @@ interface PlaylistTrack {
   mediaType: PlaylistMediaKind;
   url: string;
   source: 'system' | 'custom';
+  cloudTrack?: SystemPlaylistTrack;
 }
 
 interface ExternalEmbed {
@@ -86,7 +79,7 @@ interface ExternalEmbed {
   label: string;
 }
 
-type DrawerTab = 'system' | 'link';
+type DrawerTab = 'system' | 'mine';
 type MediaFilter = 'all' | 'audio' | 'video';
 
 function parseMusicStreamUrl(raw: string): ExternalEmbed | null {
@@ -199,10 +192,11 @@ export function WorkoutMusicPlayer() {
   const [isMinimized, setIsMinimized] = useState<boolean>(loadInitialMinimized);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('system');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [cloudSystemTracks, setCloudSystemTracks] = useState<
+    SystemPlaylistTrack[]
+  >([]);
+  const [hiddenBuiltInIds, setHiddenBuiltInIds] = useState<string[]>([]);
   const [customTracks, setCustomTracks] = useState<PlaylistTrack[]>([]);
-  const [hiddenSystemIds, setHiddenSystemIds] = useState<string[]>(
-    loadInitialHiddenSystemIds
-  );
   const [cachedSystemIds, setCachedSystemIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -214,17 +208,25 @@ export function WorkoutMusicPlayer() {
   const [externalEmbed, setExternalEmbed] = useState<ExternalEmbed | null>(null);
   const [streamError, setStreamError] = useState('');
 
-  const visibleSystemTracks = useMemo<PlaylistTrack[]>(
-    () =>
-      INITIAL_SYSTEM_TRACKS.filter(
-        (track) => !hiddenSystemIds.includes(track.id)
-      ),
-    [hiddenSystemIds]
-  );
+  const systemTracks = useMemo<PlaylistTrack[]>(() => {
+    const builtInVisible = INITIAL_SYSTEM_TRACKS.filter(
+      (t) => !hiddenBuiltInIds.includes(t.id)
+    );
+    const creatorVisible: PlaylistTrack[] = cloudSystemTracks.map((t) => ({
+      id: t.id,
+      name: t.name,
+      subtitle: t.subtitle || 'Sistema · Oficial HardCore',
+      mediaType: t.mediaType,
+      url: t.mediaUrl ?? '',
+      source: 'system',
+      cloudTrack: t,
+    }));
+    return [...creatorVisible, ...builtInVisible];
+  }, [cloudSystemTracks, hiddenBuiltInIds]);
 
   const allTracks = useMemo<PlaylistTrack[]>(
-    () => [...visibleSystemTracks, ...customTracks],
-    [visibleSystemTracks, customTracks]
+    () => [...systemTracks, ...customTracks],
+    [systemTracks, customTracks]
   );
 
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -239,6 +241,32 @@ export function WorkoutMusicPlayer() {
   tracksRef.current = allTracks;
   currentIndexRef.current = currentIndex;
   repeatOneRef.current = repeatOne;
+
+  const stopAllPlayback = useCallback(() => {
+    playRequestIdRef.current++;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
+    }
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.removeAttribute('src');
+      videoRef.current.load();
+    }
+    setExternalEmbed(null);
+    setIsPlaying(false);
+    setIsDrawerOpen(false);
+
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = 'none';
+      } catch {
+        // Ignore MediaSession cleanup errors
+      }
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -262,25 +290,26 @@ export function WorkoutMusicPlayer() {
     }
   }, [currentIndex]);
 
+  // Subscribe in real time to Creator-published System Playlist tracks
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        HIDDEN_SYSTEM_TRACKS_STORAGE_KEY,
-        JSON.stringify(hiddenSystemIds)
-      );
-    } catch {
-      // Ignore storage errors
-    }
-  }, [hiddenSystemIds]);
+    const unsub = subscribeSystemPlaylist(({ tracks, hiddenBuiltInIds: hidden }) => {
+      setCloudSystemTracks(tracks);
+      setHiddenBuiltInIds(hidden);
+    });
+    return () => unsub();
+  }, []);
 
-  // Hydrate user-saved offline audio & video files from IndexedDB + warm-cache built-in system media
+  // Warm-cache built-in system media + student's personal offline tracks on mount
   useEffect(() => {
     let active = true;
 
-    void cacheSystemMediaAssetsOffline().then((ids) => {
-      if (active) {
-        setCachedSystemIds(ids);
-      }
+    void Promise.all([
+      cacheSystemMediaAssetsOffline(),
+      listCachedSystemTrackIds(),
+    ]).then(([swIds, idbIds]) => {
+      if (!active) return;
+      const merged = new Set<string>([...swIds, ...idbIds]);
+      setCachedSystemIds(merged);
     });
 
     void loadStoredAudioPlaylist().then((stored) => {
@@ -296,26 +325,15 @@ export function WorkoutMusicPlayer() {
           subtitle:
             item.subtitle ??
             (mediaType === 'video'
-              ? 'Salvo offline · Vídeo & Som'
-              : 'Salvo offline · Música'),
+              ? 'Minha mídia offline · Vídeo & Som'
+              : 'Minha música offline'),
           mediaType,
           url: objectUrl,
           source: 'custom',
         };
       });
 
-      const merged = [
-        ...INITIAL_SYSTEM_TRACKS.filter(
-          (t) => !loadInitialHiddenSystemIds().includes(t.id)
-        ),
-        ...hydrated,
-      ];
-      const savedIdx = loadInitialTrackIndex();
-      const safeIdx = savedIdx >= 0 && savedIdx < merged.length ? savedIdx : 0;
-
       setCustomTracks(hydrated);
-      setCurrentIndex(safeIdx);
-      currentIndexRef.current = safeIdx;
     });
 
     return () => {
@@ -323,21 +341,32 @@ export function WorkoutMusicPlayer() {
     };
   }, []);
 
-  // Cleanup blob object URLs and media session on unmount
+  // Clamp index safely if system/custom tracks update
   useEffect(() => {
+    if (allTracks.length === 0) {
+      if (currentIndex !== 0) setCurrentIndex(0);
+    } else if (currentIndex >= allTracks.length) {
+      setCurrentIndex(allTracks.length - 1);
+    }
+  }, [allTracks.length, currentIndex]);
+
+  // Auto-stop playback when closing/exiting the app (pagehide / beforeunload) AND when logging out (component unmount)
+  useEffect(() => {
+    const handleExitApp = () => {
+      stopAllPlayback();
+    };
+
+    window.addEventListener('pagehide', handleExitApp);
+    window.addEventListener('beforeunload', handleExitApp);
+
     return () => {
+      window.removeEventListener('pagehide', handleExitApp);
+      window.removeEventListener('beforeunload', handleExitApp);
+      stopAllPlayback();
       customUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       cachedBlobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
-      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-        try {
-          navigator.mediaSession.metadata = null;
-          navigator.mediaSession.playbackState = 'none';
-        } catch {
-          // Ignore MediaSession cleanup errors
-        }
-      }
     };
-  }, []);
+  }, [stopAllPlayback]);
 
   const activeTrack = allTracks[currentIndex] ?? allTracks[0] ?? null;
 
@@ -416,7 +445,24 @@ export function WorkoutMusicPlayer() {
           });
       };
 
-      if (track.source === 'system') {
+      if (track.source === 'system' && track.cloudTrack) {
+        void resolveSystemPlaylistTrackPlayableSource(track.cloudTrack).then(
+          ({ objectUrl, fallbackUrl }) => {
+            if (objectUrl) {
+              cachedBlobUrlsRef.current.push(objectUrl);
+              setCachedSystemIds((prev) => new Set([...prev, track.id]));
+              startPlayback(objectUrl);
+            } else if (fallbackUrl) {
+              startPlayback(fallbackUrl);
+            } else {
+              setStreamError(
+                'Não foi possível carregar esta faixa offline. Verifique sua conexão.'
+              );
+              setIsPlaying(false);
+            }
+          }
+        );
+      } else if (track.source === 'system') {
         void resolveCachedSystemMediaUrl(track.url).then(
           ({ objectUrl, fallbackUrl }) => {
             if (objectUrl) {
@@ -532,7 +578,7 @@ export function WorkoutMusicPlayer() {
           title: activeTrack.name,
           artist: 'HardCore Academia',
           album: `${
-            activeTrack.mediaType === 'video' ? 'Vídeo & Som' : 'Play do Sistema'
+            activeTrack.source === 'system' ? 'Play do Sistema' : 'Minhas Músicas'
           } · Faixa ${currentIndex + 1} de ${allTracks.length}`,
           artwork: [
             {
@@ -681,7 +727,7 @@ export function WorkoutMusicPlayer() {
     syncPositionState,
   ]);
 
-  const handleSelectOfflineFiles = (files: FileList | null) => {
+  const handleSelectMyOfflineFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
 
     const validEntries: { file: File; mediaType: PlaylistMediaKind }[] = [];
@@ -708,8 +754,8 @@ export function WorkoutMusicPlayer() {
       mediaType: entry.mediaType,
       subtitle:
         entry.mediaType === 'video'
-          ? 'Salvo offline · Vídeo & Som'
-          : 'Salvo offline · Música',
+          ? 'Minha mídia offline · Vídeo & Som'
+          : 'Minha música offline',
       file: entry.file,
     }));
 
@@ -719,7 +765,7 @@ export function WorkoutMusicPlayer() {
       return {
         id: rec.id,
         name: rec.name,
-        subtitle: rec.subtitle ?? 'Salvo offline',
+        subtitle: rec.subtitle ?? 'Minha música offline',
         mediaType: rec.mediaType ?? 'audio',
         url,
         source: 'custom',
@@ -727,18 +773,21 @@ export function WorkoutMusicPlayer() {
     });
 
     const nextCustom = [...customTracks, ...appendedTracks];
-    const nextAll = [...visibleSystemTracks, ...nextCustom];
-    const firstNewIdx = visibleSystemTracks.length + customTracks.length;
+    const nextAll = [...systemTracks, ...nextCustom];
+    const firstNewIdx = systemTracks.length + customTracks.length;
 
     setCustomTracks(nextCustom);
     tracksRef.current = nextAll;
     setStreamError('');
-    setDrawerTab('system');
+    setDrawerTab('mine');
     void appendStoredPlaylistTracks(storedRecords);
     playTrackAt(firstNewIdx, nextAll);
   };
 
-  const handleDeleteTrack = (track: PlaylistTrack) => {
+  // Student can ONLY delete their own tracks (never system tracks)
+  const handleDeleteMyTrack = (track: PlaylistTrack) => {
+    if (track.source !== 'custom') return;
+
     const idxInAll = allTracks.findIndex((t) => t.id === track.id);
     const wasPlayingTarget = activeTrack?.id === track.id;
 
@@ -752,25 +801,10 @@ export function WorkoutMusicPlayer() {
       setIsPlaying(false);
     }
 
-    let nextSystem = visibleSystemTracks;
-    let nextCustom = customTracks;
-
-    if (track.source === 'custom') {
-      URL.revokeObjectURL(track.url);
-      nextCustom = customTracks.filter((t) => t.id !== track.id);
-      setCustomTracks(nextCustom);
-      void deleteStoredPlaylistTrack(track.id);
-    } else {
-      const nextHidden = hiddenSystemIds.includes(track.id)
-        ? hiddenSystemIds
-        : [...hiddenSystemIds, track.id];
-      setHiddenSystemIds(nextHidden);
-      nextSystem = INITIAL_SYSTEM_TRACKS.filter(
-        (t) => !nextHidden.includes(t.id)
-      );
-    }
-
-    const nextAll = [...nextSystem, ...nextCustom];
+    URL.revokeObjectURL(track.url);
+    const nextCustom = customTracks.filter((t) => t.id !== track.id);
+    const nextAll = [...systemTracks, ...nextCustom];
+    setCustomTracks(nextCustom);
     tracksRef.current = nextAll;
 
     if (nextAll.length === 0) {
@@ -789,14 +823,11 @@ export function WorkoutMusicPlayer() {
       setCurrentIndex(clampedIdx);
       currentIndexRef.current = clampedIdx;
     }
+
+    void deleteStoredPlaylistTrack(track.id);
   };
 
-  const handleRestoreSystemTracks = () => {
-    setHiddenSystemIds([]);
-    tracksRef.current = [...INITIAL_SYSTEM_TRACKS, ...customTracks];
-  };
-
-  const handleClearCustomTracks = () => {
+  const handleClearMyTracks = () => {
     if (activeTrack?.source === 'custom') {
       const el = getMediaElementForTrack(activeTrack);
       if (el) {
@@ -810,7 +841,7 @@ export function WorkoutMusicPlayer() {
     }
     customTracks.forEach((t) => URL.revokeObjectURL(t.url));
     setCustomTracks([]);
-    tracksRef.current = [...visibleSystemTracks];
+    tracksRef.current = [...systemTracks];
     void clearStoredAudioPlaylist();
   };
 
@@ -832,21 +863,21 @@ export function WorkoutMusicPlayer() {
     setExternalEmbed(parsed);
   };
 
-  const filteredTracks = useMemo(() => {
-    return allTracks
-      .map((track, globalIndex) => ({ track, globalIndex }))
+  const filteredSystemTracks = useMemo(() => {
+    return systemTracks
+      .map((track, idx) => ({ track, globalIndex: idx }))
       .filter(({ track }) =>
         mediaFilter === 'all' ? true : track.mediaType === mediaFilter
       );
-  }, [allTracks, mediaFilter]);
+  }, [systemTracks, mediaFilter]);
 
-  const audioCount = useMemo(
-    () => allTracks.filter((t) => t.mediaType === 'audio').length,
-    [allTracks]
+  const systemAudioCount = useMemo(
+    () => systemTracks.filter((t) => t.mediaType === 'audio').length,
+    [systemTracks]
   );
-  const videoCount = useMemo(
-    () => allTracks.filter((t) => t.mediaType === 'video').length,
-    [allTracks]
+  const systemVideoCount = useMemo(
+    () => systemTracks.filter((t) => t.mediaType === 'video').length,
+    [systemTracks]
   );
 
   const barTitle = externalEmbed
@@ -860,10 +891,10 @@ export function WorkoutMusicPlayer() {
       ? 'Link Spotify conectado · Toque para ver'
       : 'Link YouTube conectado · Toque para ver'
     : activeTrack
-      ? `${activeTrack.mediaType === 'video' ? 'Vídeo Offline' : 'Música Offline'} · ${
-          isPlaying ? '2º plano ativo (tela desligada)' : 'Toque ▶ para ouvir'
-        }`
-      : 'Vídeos e músicas offline ou seu link';
+      ? `${activeTrack.source === 'system' ? 'Sistema' : 'Minha mídia'} · ${
+          activeTrack.mediaType === 'video' ? 'Vídeo' : 'Música'
+        } · ${isPlaying ? '2º plano ativo' : 'Toque ▶ para ouvir'}`
+      : 'Músicas e vídeos do sistema ou suas músicas';
 
   const handleMinimize = () => {
     setIsDrawerOpen(false);
@@ -879,7 +910,9 @@ export function WorkoutMusicPlayer() {
   return (
     <div className="no-print">
       {/* Expandable Playlist Drawer (kept mounted offscreen while external embed OR video playback is active so playback never stops when minimized) */}
-      {(isDrawerVisible || Boolean(externalEmbed) || activeTrack?.mediaType === 'video') && (
+      {(isDrawerVisible ||
+        Boolean(externalEmbed) ||
+        activeTrack?.mediaType === 'video') && (
         <section
           aria-label="Play do Sistema HardCore"
           aria-hidden={!isDrawerVisible}
@@ -898,10 +931,10 @@ export function WorkoutMusicPlayer() {
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold text-zinc-100 truncate">
-                    Play do Sistema HardCore
+                    Player de Treino HardCore
                   </h3>
                   <p className="text-[11px] text-zinc-400 truncate">
-                    Vídeos e músicas offline ou seu próprio link
+                    Play do Sistema offline ou suas próprias músicas
                   </p>
                 </div>
               </div>
@@ -911,7 +944,9 @@ export function WorkoutMusicPlayer() {
                   type="button"
                   onClick={() => setRepeatOne((prev) => !prev)}
                   aria-pressed={repeatOne}
-                  aria-label={repeatOne ? 'Desativar repetir faixa' : 'Repetir faixa atual'}
+                  aria-label={
+                    repeatOne ? 'Desativar repetir faixa' : 'Repetir faixa atual'
+                  }
                   title={repeatOne ? 'Repetindo faixa atual' : 'Repetir faixa'}
                   className={`min-w-[38px] min-h-[38px] px-2 flex items-center justify-center gap-1 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer ${
                     repeatOne
@@ -943,7 +978,7 @@ export function WorkoutMusicPlayer() {
               </div>
             </div>
 
-            {/* Mode Switcher: System Offline Play vs Personal Link */}
+            {/* Mode Switcher: Play do Sistema (Read-Only) vs Minhas Músicas (Student's own files & links) */}
             <div
               role="tablist"
               aria-label="Origem da reprodução"
@@ -961,22 +996,25 @@ export function WorkoutMusicPlayer() {
                 }`}
               >
                 <Music2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Play do Sistema ({allTracks.length})</span>
+                <span>Play do Sistema ({systemTracks.length})</span>
               </button>
 
               <button
                 type="button"
                 role="tab"
-                aria-selected={drawerTab === 'link'}
-                onClick={() => setDrawerTab('link')}
+                aria-selected={drawerTab === 'mine'}
+                onClick={() => setDrawerTab('mine')}
                 className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  drawerTab === 'link'
+                  drawerTab === 'mine'
                     ? 'bg-emerald-500 text-zinc-950'
                     : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Meu Link (Spotify / YouTube)</span>
+                <span>
+                  Minhas Músicas
+                  {customTracks.length > 0 ? ` (${customTracks.length})` : ''}
+                </span>
               </button>
             </div>
 
@@ -989,17 +1027,17 @@ export function WorkoutMusicPlayer() {
               </p>
             )}
 
-            {/* Video Player Container (kept mounted here; hidden visually when audio-only or audio track active so <video> never remounts) */}
+            {/* Video Player Container (kept mounted here so <video> never remounts when minimizing or switching tabs) */}
             <div
               className={
-                drawerTab === 'system' &&
+                isDrawerVisible &&
                 !externalEmbed &&
                 activeTrack?.mediaType === 'video'
                   ? 'rounded-xl border border-zinc-800 bg-black/80 overflow-hidden'
                   : 'fixed -left-[9999px] w-px h-px opacity-0 pointer-events-none overflow-hidden'
               }
             >
-              {drawerTab === 'system' &&
+              {isDrawerVisible &&
                 !externalEmbed &&
                 activeTrack?.mediaType === 'video' && (
                   <div className="flex items-center justify-between gap-2 px-3 py-2 bg-zinc-900/90 border-b border-zinc-800 text-[11px]">
@@ -1014,12 +1052,18 @@ export function WorkoutMusicPlayer() {
                     >
                       {videoAudioOnly ? (
                         <>
-                          <Eye className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+                          <Eye
+                            className="w-3 h-3 text-emerald-400"
+                            aria-hidden="true"
+                          />
                           <span>Mostrar vídeo</span>
                         </>
                       ) : (
                         <>
-                          <EyeOff className="w-3 h-3 text-amber-300" aria-hidden="true" />
+                          <EyeOff
+                            className="w-3 h-3 text-amber-300"
+                            aria-hidden="true"
+                          />
                           <span>Só áudio (economizar)</span>
                         </>
                       )}
@@ -1052,8 +1096,8 @@ export function WorkoutMusicPlayer() {
             </div>
 
             {drawerTab === 'system' ? (
+              /* Play do Sistema (Read-Only for Student) */
               <div className="space-y-3">
-                {/* Background & Battery-Saver Info */}
                 <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 flex items-start gap-2 text-[11px] text-emerald-200 leading-relaxed">
                   <BatteryCharging
                     className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5"
@@ -1061,33 +1105,18 @@ export function WorkoutMusicPlayer() {
                   />
                   <span>
                     <strong className="text-emerald-300">
-                      Play Offline & Tela Desligada:
+                      Play Oficial Offline:
                     </strong>{' '}
-                    os vídeos e músicas do sistema funcionam sem internet, continuam em 2º plano com economia de bateria e você pode salvar seus próprios arquivos offline abaixo.
+                    músicas e vídeos do sistema prontos para tocar com a tela desligada. Para adicionar suas próprias músicas ou links, use a aba{' '}
+                    <strong>Minhas Músicas</strong>.
                   </span>
                 </div>
 
-                {/* Add Offline Videos & Music Picker */}
-                <label className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-dashed border-emerald-500/50 hover:bg-emerald-500/15 text-xs font-bold text-emerald-300 flex items-center justify-center gap-2 cursor-pointer transition-colors">
-                  <input
-                    type="file"
-                    accept="audio/*,video/*,.mp3,.m4a,.wav,.ogg,.aac,.flac,.mp4,.webm,.mov,.m4v"
-                    multiple
-                    onChange={(e) => {
-                      handleSelectOfflineFiles(e.target.files);
-                      e.target.value = '';
-                    }}
-                    className="sr-only"
-                  />
-                  <FolderPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Salvar Vídeos ou Músicas Offline do Aparelho</span>
-                </label>
-
-                {/* Filter + Clear Custom Actions */}
+                {/* System Media Filter */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div
                     role="tablist"
-                    aria-label="Filtrar mídia offline"
+                    aria-label="Filtrar mídia do sistema"
                     className="flex items-center gap-1.5"
                   >
                     <button
@@ -1101,7 +1130,7 @@ export function WorkoutMusicPlayer() {
                           : 'bg-[#0b0c0e] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      Tudo ({allTracks.length})
+                      Tudo ({systemTracks.length})
                     </button>
                     <button
                       type="button"
@@ -1114,7 +1143,7 @@ export function WorkoutMusicPlayer() {
                           : 'bg-[#0b0c0e] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      Músicas ({audioCount})
+                      Músicas ({systemAudioCount})
                     </button>
                     <button
                       type="button"
@@ -1127,56 +1156,35 @@ export function WorkoutMusicPlayer() {
                           : 'bg-[#0b0c0e] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      Vídeos ({videoCount})
+                      Vídeos ({systemVideoCount})
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    {hiddenSystemIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleRestoreSystemTracks}
-                        className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Restaurar sistema</span>
-                      </button>
-                    )}
-                    {customTracks.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleClearCustomTracks}
-                        className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-rose-400 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Limpar meus salvos</span>
-                      </button>
-                    )}
-                  </div>
+                  <span className="inline-flex items-center gap-1 text-[10px] text-zinc-500">
+                    <Lock className="w-3 h-3" aria-hidden="true" />
+                    <span>Gerenciado pelo sistema</span>
+                  </span>
                 </div>
 
-                {/* System + Custom Offline Tracks List */}
-                {filteredTracks.length > 0 ? (
+                {/* System Tracks List (No delete or add buttons for student) */}
+                {filteredSystemTracks.length > 0 ? (
                   <div className="space-y-1.5">
-                    {filteredTracks.map(({ track, globalIndex }) => {
+                    {filteredSystemTracks.map(({ track, globalIndex }) => {
                       const isActive =
                         globalIndex === currentIndex && !externalEmbed;
-                      const isCachedOffline =
-                        track.source === 'custom' || cachedSystemIds.has(track.id);
+                      const isCachedOffline = cachedSystemIds.has(track.id);
                       return (
-                        <div
+                        <button
                           key={track.id}
-                          className={`w-full min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+                          type="button"
+                          onClick={() => playTrackAt(globalIndex)}
+                          className={`w-full min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
                             isActive
                               ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-200'
                               : 'bg-[#0b0c0e] border-zinc-800 text-zinc-200 hover:border-zinc-700'
                           }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => playTrackAt(globalIndex)}
-                            className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
-                          >
+                          <span className="flex-1 min-w-0 flex items-center gap-2.5">
                             <span
                               className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                                 isActive
@@ -1194,7 +1202,9 @@ export function WorkoutMusicPlayer() {
                             <span className="min-w-0 flex-1">
                               <span
                                 className={`block text-xs truncate ${
-                                  isActive ? 'font-bold text-emerald-300' : 'font-semibold text-zinc-100'
+                                  isActive
+                                    ? 'font-bold text-emerald-300'
+                                    : 'font-semibold text-zinc-100'
                                 }`}
                               >
                                 {track.name}
@@ -1203,54 +1213,152 @@ export function WorkoutMusicPlayer() {
                                 <span className="truncate">{track.subtitle}</span>
                                 {isCachedOffline && (
                                   <span className="inline-flex items-center gap-0.5 text-emerald-400 shrink-0">
-                                    <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
+                                    <CheckCircle2
+                                      className="w-2.5 h-2.5"
+                                      aria-hidden="true"
+                                    />
                                     <span>Offline</span>
                                   </span>
                                 )}
                               </span>
                             </span>
-                          </button>
+                          </span>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-[11px] font-semibold text-emerald-400">
-                              {isActive ? (isPlaying ? 'Tocando' : 'Pausada') : '▶'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteTrack(track)}
-                              aria-label={`Excluir ${track.name}`}
-                              title="Excluir da playlist"
-                              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/30 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </div>
+                          <span className="text-[11px] font-semibold text-emerald-400 shrink-0">
+                            {isActive ? (isPlaying ? 'Tocando' : 'Pausada') : '▶'}
+                          </span>
+                        </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <div className="rounded-xl bg-[#0b0c0e] border border-zinc-800 px-4 py-5 text-center space-y-2">
-                    <p className="text-xs text-zinc-400">
-                      Nenhuma música ou vídeo nesta lista no momento.
-                    </p>
-                    {hiddenSystemIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleRestoreSystemTracks}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Restaurar Play do Sistema</span>
-                      </button>
-                    )}
+                  <div className="rounded-xl bg-[#0b0c0e] border border-zinc-800 px-4 py-5 text-center text-xs text-zinc-400">
+                    Nenhuma faixa nesta categoria da Play do Sistema.
                   </div>
                 )}
               </div>
             ) : (
-              /* External Link Tab (Spotify / YouTube) */
-              <div className="space-y-3">
-                <div className="space-y-1.5">
+              /* Minhas Músicas (Student's own offline files + Spotify/YouTube link + Trash delete) */
+              <div className="space-y-3.5">
+                {/* Student Personal Offline Files Picker */}
+                <label className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-dashed border-emerald-500/50 hover:bg-emerald-500/15 text-xs font-bold text-emerald-300 flex items-center justify-center gap-2 cursor-pointer transition-colors">
+                  <input
+                    type="file"
+                    accept="audio/*,video/*,.mp3,.m4a,.wav,.ogg,.aac,.flac,.mp4,.webm,.mov,.m4v"
+                    multiple
+                    onChange={(e) => {
+                      handleSelectMyOfflineFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="sr-only"
+                  />
+                  <FolderPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Adicionar Minhas Músicas / Vídeos do Aparelho</span>
+                </label>
+
+                {/* Personal Saved Tracks List (with Trash delete) */}
+                {customTracks.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs text-zinc-400">
+                      <span>
+                        Minhas faixas salvas ({customTracks.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearMyTracks}
+                        className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Limpar todas</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {customTracks.map((track, idx) => {
+                        const globalIndex = systemTracks.length + idx;
+                        const isActive =
+                          globalIndex === currentIndex && !externalEmbed;
+                        return (
+                          <div
+                            key={track.id}
+                            className={`w-full min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+                              isActive
+                                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-200'
+                                : 'bg-[#0b0c0e] border-zinc-800 text-zinc-200 hover:border-zinc-700'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => playTrackAt(globalIndex)}
+                              className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+                            >
+                              <span
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                  isActive
+                                    ? 'bg-emerald-500 text-zinc-950'
+                                    : 'bg-zinc-900 border border-zinc-700 text-emerald-400'
+                                }`}
+                              >
+                                {track.mediaType === 'video' ? (
+                                  <Video className="w-4 h-4" aria-hidden="true" />
+                                ) : (
+                                  <Music2 className="w-4 h-4" aria-hidden="true" />
+                                )}
+                              </span>
+
+                              <span className="min-w-0 flex-1">
+                                <span
+                                  className={`block text-xs truncate ${
+                                    isActive
+                                      ? 'font-bold text-emerald-300'
+                                      : 'font-semibold text-zinc-100'
+                                  }`}
+                                >
+                                  {track.name}
+                                </span>
+                                <span className="flex items-center gap-1.5 text-[10px] text-zinc-400 truncate">
+                                  <span className="truncate">{track.subtitle}</span>
+                                  <span className="inline-flex items-center gap-0.5 text-emerald-400 shrink-0">
+                                    <CheckCircle2
+                                      className="w-2.5 h-2.5"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Offline</span>
+                                  </span>
+                                </span>
+                              </span>
+                            </button>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="text-[11px] font-semibold text-emerald-400">
+                                {isActive
+                                  ? isPlaying
+                                    ? 'Tocando'
+                                    : 'Pausada'
+                                  : '▶'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMyTrack(track)}
+                                aria-label={`Excluir ${track.name}`}
+                                title="Excluir minha música"
+                                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/30 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* External Link Input (Spotify / YouTube) */}
+                <div className="space-y-1.5 pt-1 border-t border-zinc-800/80">
+                  <label className="block text-[11px] font-semibold text-zinc-300">
+                    Ou cole seu link do Spotify / YouTube
+                  </label>
                   <div className="flex items-center gap-2">
                     <input
                       type="url"
@@ -1274,8 +1382,8 @@ export function WorkoutMusicPlayer() {
                       Tocar
                     </button>
                   </div>
-                  <p className="text-[11px] text-zinc-400 leading-relaxed">
-                    Prefere ouvir suas próprias músicas? Cole um link do Spotify ou YouTube. Para economizar bateria e tocar com a tela apagada, use a aba <strong>Play do Sistema</strong>.
+                  <p className="text-[11px] text-zinc-500 leading-relaxed">
+                    Suas músicas pessoais ficam salvas somente no seu aparelho e não alteram a Play do Sistema.
                   </p>
                 </div>
 
@@ -1290,7 +1398,7 @@ export function WorkoutMusicPlayer() {
                         onClick={() => setExternalEmbed(null)}
                         className="text-zinc-400 hover:text-rose-300 cursor-pointer"
                       >
-                        Voltar ao Play do Sistema
+                        Fechar link
                       </button>
                     </div>
                     <iframe
@@ -1340,7 +1448,10 @@ export function WorkoutMusicPlayer() {
             className="h-9 px-3 rounded-xl bg-[#0b0c0e] hover:bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
           >
             <span className="relative flex items-center justify-center">
-              <Headphones className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+              <Headphones
+                className="w-4 h-4 text-emerald-400"
+                aria-hidden="true"
+              />
               {(isPlaying || Boolean(externalEmbed)) && (
                 <span
                   aria-hidden="true"
@@ -1378,9 +1489,15 @@ export function WorkoutMusicPlayer() {
                 <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-400 truncate">
                   <span className="truncate">{barSubtitle}</span>
                   {isDrawerOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <ChevronDown
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                   ) : (
-                    <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <ChevronUp
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                   )}
                 </span>
               </span>

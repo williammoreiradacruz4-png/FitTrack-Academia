@@ -5,6 +5,7 @@ import {
   Dumbbell,
   FolderOpen,
   Images,
+  Music2,
   Plus,
   Search,
   Sparkles,
@@ -72,6 +73,7 @@ import { BulkGalleryUploadModal } from './components/BulkGalleryUploadModal';
 import { CreatorAccessModal } from './components/CreatorAccessModal';
 import { GalleryImagePickerModal } from './components/GalleryImagePickerModal';
 import { WorkoutMusicPlayer } from './components/WorkoutMusicPlayer';
+import { SystemPlaylistModal } from './components/SystemPlaylistModal';
 import {
   SmartWorkoutCalendar,
   getExercisesForCalendarDay,
@@ -162,6 +164,7 @@ export default function App() {
   const [activeFilter, setActiveFilter] = useState<FilterOption>('Todos');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [isSystemPlaylistOpen, setIsSystemPlaylistOpen] = useState(false);
   const [isCreatorAccessOpen, setIsCreatorAccessOpen] = useState(false);
   const [isRemindersModalOpen, setIsRemindersModalOpen] = useState(false);
   const [isLinkAcademyModalOpen, setIsLinkAcademyModalOpen] = useState(false);
@@ -241,6 +244,7 @@ export default function App() {
     setActiveFilter('Todos');
     setIsModalOpen(false);
     setIsBulkModalOpen(false);
+    setIsSystemPlaylistOpen(false);
     setIsCreatorAccessOpen(false);
     setIsRemindersModalOpen(false);
     setIsQrModalOpen(false);
@@ -1131,6 +1135,15 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => setIsSystemPlaylistOpen(true)}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-emerald-500/45 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+              >
+                <Music2 className="w-4 h-4" aria-hidden="true" />
+                <span>Play do Sistema</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleOpenNewModal}
                 className="min-h-[42px] px-3.5 py-2 rounded-xl border border-orange-500/45 bg-[#14161a] hover:bg-orange-500/15 text-orange-300 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
@@ -1634,6 +1647,14 @@ export default function App() {
           isOpen={isBulkModalOpen}
           onClose={() => setIsBulkModalOpen(false)}
           onPublishAll={handlePublishBulkGalleryExercises}
+        />
+      )}
+
+      {/* Global System Playlist Manager Modal (Creator only) */}
+      {isCreator && (
+        <SystemPlaylistModal
+          isOpen={isSystemPlaylistOpen}
+          onClose={() => setIsSystemPlaylistOpen(false)}
         />
       )}
 

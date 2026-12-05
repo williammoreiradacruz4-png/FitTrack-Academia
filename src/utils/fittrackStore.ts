@@ -19,13 +19,22 @@ import {
   ExerciseMuscle,
   GALLERY_GYM_CODE,
   PhysicalAssessment,
+  SYSTEM_PLAYLIST_CHUNK_CODE,
+  SYSTEM_PLAYLIST_GYM_CODE,
   StudentProfile,
   StudentWorkoutRecord,
+  SystemPlaylistMediaKind,
+  SystemPlaylistTrack,
   getLocalDateKey,
   normalizeAcademyCode,
   normalizeCpf,
   sortExercisesAlphabetically,
 } from '../types/workout';
+import {
+  deleteCachedSystemTrackBlob,
+  getCachedSystemTrackBlob,
+  saveCachedSystemTrackBlob,
+} from './audioPlaylistStorage';
 
 function sanitizeForFirestore<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -1096,3 +1105,370 @@ export async function deleteAssessmentRecord(id: string): Promise<void> {
     );
   }
 }
+
+/* ==================== fittrack_library (Play do Sistema - Criador) ==================== */
+
+const SYSTEM_MEDIA_CHUNK_CHARS = 520_000;
+export const MAX_SYSTEM_MEDIA_FILE_BYTES = 15 * 1024 * 1024;
+
+function readFileAsBase64Parts(
+  file: File
+): Promise<{ mimeType: string; base64: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('Falha ao ler arquivo de mídia.'));
+        return;
+      }
+      const header = result.slice(0, commaIdx);
+      const mimeMatch = header.match(/data:([^;]+);base64/i);
+      const mimeType =
+        mimeMatch?.[1] ||
+        file.type ||
+        (file.name.match(/\.(mp4|webm|mov|m4v)$/i)
+          ? 'video/mp4'
+          : 'audio/mpeg');
+      resolve({ mimeType, base64: result.slice(commaIdx + 1) });
+    };
+    reader.onerror = () =>
+      reject(reader.error ?? new Error('Erro ao ler arquivo.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = window.atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+export async function saveSystemPlaylistFileTrack(
+  file: File,
+  name: string,
+  mediaType: SystemPlaylistMediaKind,
+  onProgress?: (percent: number) => void
+): Promise<{ syncedToCloud: boolean; track?: SystemPlaylistTrack; error?: string }> {
+  if (isBrowserOffline()) {
+    return {
+      syncedToCloud: false,
+      error: 'Você está offline. Conecte-se para publicar na Play do Sistema.',
+    };
+  }
+  if (file.size > MAX_SYSTEM_MEDIA_FILE_BYTES) {
+    return {
+      syncedToCloud: false,
+      error:
+        'Arquivo maior que 15 MB. Comprima o vídeo/áudio ou adicione por link direto.',
+    };
+  }
+
+  try {
+    onProgress?.(5);
+    const { mimeType, base64 } = await readFileAsBase64Parts(file);
+    const trackId = `syscloud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nowIso = new Date().toISOString();
+    const cleanName = name.trim() || file.name.replace(/\.[^/.]+$/, '');
+    const subtitle =
+      mediaType === 'video'
+        ? 'Sistema · Vídeo & Som Offline'
+        : 'Sistema · Música Offline';
+
+    await saveCachedSystemTrackBlob(trackId, file);
+
+    if (base64.length <= SYSTEM_MEDIA_CHUNK_CHARS) {
+      onProgress?.(60);
+      const track: SystemPlaylistTrack = {
+        id: trackId,
+        name: cleanName,
+        subtitle,
+        mediaType,
+        mediaUrl: `data:${mimeType};base64,${base64}`,
+        mimeType,
+        sizeBytes: file.size,
+        chunkCount: 0,
+        createdAt: nowIso,
+      };
+      const docId = getLibraryDocId(SYSTEM_PLAYLIST_GYM_CODE, trackId);
+      await setDoc(
+        doc(db, 'fittrack_library', docId),
+        sanitizeForFirestore({
+          ...track,
+          gymCode: SYSTEM_PLAYLIST_GYM_CODE,
+          updatedAt: nowIso,
+        })
+      );
+      onProgress?.(100);
+      return { syncedToCloud: true, track };
+    }
+
+    const totalChunks = Math.ceil(base64.length / SYSTEM_MEDIA_CHUNK_CHARS);
+    for (let i = 0; i < totalChunks; i++) {
+      const slice = base64.slice(
+        i * SYSTEM_MEDIA_CHUNK_CHARS,
+        (i + 1) * SYSTEM_MEDIA_CHUNK_CHARS
+      );
+      const chunkDocId = getLibraryDocId(
+        SYSTEM_PLAYLIST_CHUNK_CODE,
+        `${trackId}_${i}`
+      );
+      await setDoc(doc(db, 'fittrack_library', chunkDocId), {
+        id: `${trackId}_${i}`,
+        parentId: trackId,
+        chunkIndex: i,
+        data: slice,
+        gymCode: SYSTEM_PLAYLIST_CHUNK_CODE,
+        updatedAt: nowIso,
+      });
+      onProgress?.(Math.min(92, Math.round(((i + 1) / totalChunks) * 85) + 10));
+    }
+
+    const track: SystemPlaylistTrack = {
+      id: trackId,
+      name: cleanName,
+      subtitle,
+      mediaType,
+      mimeType,
+      sizeBytes: file.size,
+      chunkCount: totalChunks,
+      createdAt: nowIso,
+    };
+    const metaDocId = getLibraryDocId(SYSTEM_PLAYLIST_GYM_CODE, trackId);
+    await setDoc(
+      doc(db, 'fittrack_library', metaDocId),
+      sanitizeForFirestore({
+        ...track,
+        gymCode: SYSTEM_PLAYLIST_GYM_CODE,
+        updatedAt: nowIso,
+      })
+    );
+    onProgress?.(100);
+    return { syncedToCloud: true, track };
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, 'fittrack_library');
+    return {
+      syncedToCloud: false,
+      error: 'Não foi possível enviar o arquivo para o Firebase.',
+    };
+  }
+}
+
+export async function saveSystemPlaylistUrlTrack(
+  name: string,
+  mediaType: SystemPlaylistMediaKind,
+  mediaUrl: string
+): Promise<{ syncedToCloud: boolean; track?: SystemPlaylistTrack }> {
+  if (isBrowserOffline()) {
+    return { syncedToCloud: false };
+  }
+  const trackId = `sysurl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const nowIso = new Date().toISOString();
+  const track: SystemPlaylistTrack = {
+    id: trackId,
+    name: name.trim(),
+    subtitle:
+      mediaType === 'video'
+        ? 'Sistema · Vídeo Oficial'
+        : 'Sistema · Música Oficial',
+    mediaType,
+    mediaUrl: mediaUrl.trim(),
+    chunkCount: 0,
+    createdAt: nowIso,
+  };
+  const docId = getLibraryDocId(SYSTEM_PLAYLIST_GYM_CODE, trackId);
+  try {
+    await setDoc(
+      doc(db, 'fittrack_library', docId),
+      sanitizeForFirestore({
+        ...track,
+        gymCode: SYSTEM_PLAYLIST_GYM_CODE,
+        updatedAt: nowIso,
+      })
+    );
+    return { syncedToCloud: true, track };
+  } catch (error) {
+    logFirestoreError(
+      error,
+      OperationType.WRITE,
+      `fittrack_library/${docId}`
+    );
+    return { syncedToCloud: false };
+  }
+}
+
+export async function hideBuiltInSystemTrack(
+  builtInId: string
+): Promise<{ syncedToCloud: boolean }> {
+  if (!builtInId || isBrowserOffline()) return { syncedToCloud: false };
+  const docId = getLibraryDocId(SYSTEM_PLAYLIST_GYM_CODE, builtInId);
+  try {
+    await setDoc(doc(db, 'fittrack_library', docId), {
+      id: builtInId,
+      name: builtInId,
+      subtitle: '',
+      mediaType: 'audio',
+      hidden: true,
+      gymCode: SYSTEM_PLAYLIST_GYM_CODE,
+      createdAt: new Date().toISOString(),
+    });
+    return { syncedToCloud: true };
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, `fittrack_library/${docId}`);
+    return { syncedToCloud: false };
+  }
+}
+
+export async function restoreBuiltInSystemTracks(
+  builtInIds: string[]
+): Promise<{ syncedToCloud: boolean }> {
+  if (builtInIds.length === 0 || isBrowserOffline()) {
+    return { syncedToCloud: false };
+  }
+  try {
+    await Promise.all(
+      builtInIds.map((id) =>
+        deleteDoc(
+          doc(
+            db,
+            'fittrack_library',
+            getLibraryDocId(SYSTEM_PLAYLIST_GYM_CODE, id)
+          )
+        )
+      )
+    );
+    return { syncedToCloud: true };
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, 'fittrack_library');
+    return { syncedToCloud: false };
+  }
+}
+
+export async function deleteSystemPlaylistTrack(
+  track: Pick<SystemPlaylistTrack, 'id' | 'chunkCount'>
+): Promise<{ syncedToCloud: boolean }> {
+  if (!track.id || isBrowserOffline()) return { syncedToCloud: false };
+  const docId = getLibraryDocId(SYSTEM_PLAYLIST_GYM_CODE, track.id);
+  try {
+    await deleteDoc(doc(db, 'fittrack_library', docId));
+    if (track.chunkCount && track.chunkCount > 0) {
+      const deletions: Promise<void>[] = [];
+      for (let i = 0; i < track.chunkCount; i++) {
+        const chunkDocId = getLibraryDocId(
+          SYSTEM_PLAYLIST_CHUNK_CODE,
+          `${track.id}_${i}`
+        );
+        deletions.push(deleteDoc(doc(db, 'fittrack_library', chunkDocId)));
+      }
+      await Promise.all(deletions);
+    }
+    await deleteCachedSystemTrackBlob(track.id);
+    return { syncedToCloud: true };
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, `fittrack_library/${docId}`);
+    return { syncedToCloud: false };
+  }
+}
+
+export function subscribeSystemPlaylist(
+  onUpdate: (data: {
+    tracks: SystemPlaylistTrack[];
+    hiddenBuiltInIds: string[];
+  }) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'fittrack_library'),
+    where('gymCode', '==', SYSTEM_PLAYLIST_GYM_CODE)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const tracks: SystemPlaylistTrack[] = [];
+      const hiddenBuiltInIds: string[] = [];
+
+      snap.forEach((docSnap) => {
+        const raw = docSnap.data() as SystemPlaylistTrack;
+        if (!raw || !raw.id) return;
+        if (raw.hidden) {
+          hiddenBuiltInIds.push(raw.id);
+        } else {
+          tracks.push(raw);
+        }
+      });
+
+      tracks.sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+      onUpdate({ tracks, hiddenBuiltInIds });
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, 'fittrack_library');
+    }
+  );
+}
+
+export async function resolveSystemPlaylistTrackPlayableSource(
+  track: SystemPlaylistTrack
+): Promise<{ objectUrl: string | null; fallbackUrl: string | null }> {
+  // 1. Check local IndexedDB offline cache first
+  const cachedBlob = await getCachedSystemTrackBlob(track.id);
+  if (cachedBlob) {
+    return { objectUrl: URL.createObjectURL(cachedBlob), fallbackUrl: null };
+  }
+
+  // 2. Inline data URL
+  if (track.mediaUrl && track.mediaUrl.startsWith('data:')) {
+    try {
+      const resp = await fetch(track.mediaUrl);
+      const blob = await resp.blob();
+      await saveCachedSystemTrackBlob(track.id, blob);
+      return { objectUrl: URL.createObjectURL(blob), fallbackUrl: null };
+    } catch {
+      return { objectUrl: null, fallbackUrl: track.mediaUrl };
+    }
+  }
+
+  // 3. Chunked file in Firestore
+  if (track.chunkCount && track.chunkCount > 0 && !isBrowserOffline()) {
+    try {
+      const parts: string[] = [];
+      for (let i = 0; i < track.chunkCount; i++) {
+        const chunkDocId = getLibraryDocId(
+          SYSTEM_PLAYLIST_CHUNK_CODE,
+          `${track.id}_${i}`
+        );
+        const snap = await getDoc(doc(db, 'fittrack_library', chunkDocId));
+        if (!snap.exists()) {
+          throw new Error(`Chunk ${i} missing`);
+        }
+        const chunkData = snap.data() as { data?: string };
+        parts.push(chunkData.data ?? '');
+      }
+      const mime =
+        track.mimeType ||
+        (track.mediaType === 'video' ? 'video/mp4' : 'audio/mpeg');
+      const blob = base64ToBlob(parts.join(''), mime);
+      await saveCachedSystemTrackBlob(track.id, blob);
+      return { objectUrl: URL.createObjectURL(blob), fallbackUrl: null };
+    } catch (error) {
+      logFirestoreError(
+        error,
+        OperationType.GET,
+        `fittrack_library/${track.id}`
+      );
+      return { objectUrl: null, fallbackUrl: null };
+    }
+  }
+
+  // 4. Direct external URL (also try caching silently if CORS allows)
+  if (track.mediaUrl) {
+    return { objectUrl: null, fallbackUrl: track.mediaUrl };
+  }
+
+  return { objectUrl: null, fallbackUrl: null };
+}
+

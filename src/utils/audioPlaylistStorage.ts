@@ -1,6 +1,7 @@
 const AUDIO_DB_NAME = 'hardcore_music_db';
-const AUDIO_DB_VERSION = 2;
+const AUDIO_DB_VERSION = 3;
 const AUDIO_STORE_NAME = 'playlist_tracks';
+const SYSTEM_CACHE_STORE_NAME = 'system_tracks_cache';
 const SYSTEM_MEDIA_CACHE_NAME = 'hardcore-system-media-v1';
 
 export type PlaylistMediaKind = 'audio' | 'video';
@@ -77,6 +78,9 @@ function openAudioDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(AUDIO_STORE_NAME)) {
         db.createObjectStore(AUDIO_STORE_NAME, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(SYSTEM_CACHE_STORE_NAME)) {
+        db.createObjectStore(SYSTEM_CACHE_STORE_NAME, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -255,3 +259,97 @@ export async function resolveCachedSystemMediaUrl(
   }
   return { objectUrl: null, fallbackUrl: url };
 }
+
+export async function saveCachedSystemTrackBlob(
+  trackId: string,
+  file: Blob
+): Promise<void> {
+  try {
+    const db = await openAudioDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SYSTEM_CACHE_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(SYSTEM_CACHE_STORE_NAME);
+      store.put({ id: trackId, file });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error ?? new Error('Failed to cache system track'));
+      };
+    });
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function getCachedSystemTrackBlob(
+  trackId: string
+): Promise<Blob | null> {
+  try {
+    const db = await openAudioDb();
+    return await new Promise<Blob | null>((resolve, reject) => {
+      const tx = db.transaction(SYSTEM_CACHE_STORE_NAME, 'readonly');
+      const store = tx.objectStore(SYSTEM_CACHE_STORE_NAME);
+      const req = store.get(trackId);
+      req.onsuccess = () => {
+        db.close();
+        const record = req.result as { id: string; file: Blob } | undefined;
+        resolve(record?.file ?? null);
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error ?? new Error('Failed to read cached system track'));
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteCachedSystemTrackBlob(
+  trackId: string
+): Promise<void> {
+  try {
+    const db = await openAudioDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SYSTEM_CACHE_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(SYSTEM_CACHE_STORE_NAME);
+      store.delete(trackId);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error ?? new Error('Failed to delete cached system track'));
+      };
+    });
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function listCachedSystemTrackIds(): Promise<Set<string>> {
+  try {
+    const db = await openAudioDb();
+    return await new Promise<Set<string>>((resolve, reject) => {
+      const tx = db.transaction(SYSTEM_CACHE_STORE_NAME, 'readonly');
+      const store = tx.objectStore(SYSTEM_CACHE_STORE_NAME);
+      const req = store.getAllKeys();
+      req.onsuccess = () => {
+        db.close();
+        const keys = (req.result as string[]) ?? [];
+        resolve(new Set(keys));
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error ?? new Error('Failed to list cached system tracks'));
+      };
+    });
+  } catch {
+    return new Set();
+  }
+}
+
