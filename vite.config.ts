@@ -22,8 +22,10 @@ export default defineConfig(() => {
           'media/hardcore-phonk-drive.mp3',
           'media/hardcore-synthwave-power.mp3',
           'media/hardcore-cardio-hiit.mp3',
+          'media/hardcore-notify.mp3',
           'media/hardcore-treino-foco.mp4',
           'media/hardcore-cardio-mix.mp4',
+          'sw-notifications.js',
         ],
         manifest: {
           id: '/',
@@ -60,6 +62,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/sw-notifications.js'],
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,

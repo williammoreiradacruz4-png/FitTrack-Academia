@@ -79,6 +79,8 @@ import { WorkoutMusicPlayer } from './components/WorkoutMusicPlayer';
 import { SystemPlaylistModal } from './components/SystemPlaylistModal';
 import { PromoBannerCarousel } from './components/PromoBannerCarousel';
 import { BannerManagerModal } from './components/BannerManagerModal';
+import { PushNotificationBar } from './components/PushNotificationBar';
+import { showAppPushNotification } from './utils/pushNotifications';
 import {
   SmartWorkoutCalendar,
   getExercisesForCalendarDay,
@@ -355,9 +357,46 @@ export default function App() {
       return;
     }
 
+    const storageKey = `hardcore_seen_banners_${activeBannerGymCode}`;
+
     const unsubscribeBanners = subscribeAcademyBanners(
       activeBannerGymCode,
-      (banners) => setAcademyBanners(banners)
+      (banners) => {
+        setAcademyBanners(banners);
+
+        if (session.role !== 'student' || banners.length === 0) {
+          return;
+        }
+
+        try {
+          const raw = window.localStorage.getItem(storageKey);
+          const currentIds = banners.map((b) => b.id);
+
+          if (raw === null) {
+            window.localStorage.setItem(storageKey, JSON.stringify(currentIds));
+            return;
+          }
+
+          const seenIds = new Set<string>(JSON.parse(raw) as string[]);
+          const newBanners = banners.filter((b) => !seenIds.has(b.id));
+          if (newBanners.length > 0) {
+            const mergedIds = Array.from(new Set([...seenIds, ...currentIds]));
+            window.localStorage.setItem(storageKey, JSON.stringify(mergedIds));
+
+            const newest = newBanners[0];
+            void showAppPushNotification(
+              `${newest.tag}: ${newest.title}`,
+              newest.description || 'Confira a novidade publicada no topo do aplicativo!',
+              {
+                tag: `banner-${newest.id}`,
+                url: newest.linkUrl,
+              }
+            );
+          }
+        } catch {
+          // Ignore storage errors silently
+        }
+      }
     );
 
     return () => {
@@ -534,27 +573,9 @@ export default function App() {
   };
 
   const sendSystemNotification = async (title: string, body: string) => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    if (window.Notification.permission !== 'granted') return;
-    try {
-      if ('serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration();
-        if (reg) {
-          await reg.showNotification(title, {
-            body,
-            icon: '/pwa-192x192.png',
-            badge: '/pwa-192x192.png',
-          });
-          return;
-        }
-      }
-      new window.Notification(title, {
-        body,
-        icon: '/pwa-192x192.png',
-      });
-    } catch {
-      // Fallback safely to in-app banner only
-    }
+    await showAppPushNotification(title, body, {
+      tag: 'hardcore-reminder',
+    });
   };
 
   // Weekly workout reminder scheduler (Student only)
@@ -1107,6 +1128,7 @@ export default function App() {
         />
 
       {!isCreator && <PromoBannerCarousel banners={academyBanners} />}
+      {!isProfessor && !isCreator && <PushNotificationBar />}
 
       {(gymMissingInCloud || syncWarning) && (
         <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-3 space-y-2">

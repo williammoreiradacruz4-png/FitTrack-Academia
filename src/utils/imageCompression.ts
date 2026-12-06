@@ -92,8 +92,8 @@ export function compressLogoFile(file: File, maxSize = 240, quality = 0.88): Pro
 
 export function compressBannerFile(
   file: File,
-  maxWidth = 960,
-  maxHeight = 480
+  maxWidth = 1200,
+  maxHeight = 600
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -121,11 +121,13 @@ export function compressBannerFile(
           resolve(result);
           return;
         }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
 
-        const qualities = [0.82, 0.72, 0.6];
+        const qualities = [0.92, 0.85, 0.78, 0.7];
         let output = canvas.toDataURL('image/jpeg', qualities[0]);
-        for (let i = 1; i < qualities.length && output.length > 650_000; i++) {
+        for (let i = 1; i < qualities.length && output.length > 720_000; i++) {
           output = canvas.toDataURL('image/jpeg', qualities[i]);
         }
         resolve(output);

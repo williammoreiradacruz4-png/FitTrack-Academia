@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Bell, Droplets, Dumbbell, X } from 'lucide-react';
+import { Bell, Droplets, Dumbbell, Volume2, X } from 'lucide-react';
 import {
   DAYS_META,
   DayOfWeek,
@@ -7,6 +7,7 @@ import {
   WorkoutPlan,
   getDaysForRange,
 } from '../types/workout';
+import { requestPushNotificationsWithSound } from '../utils/pushNotifications';
 
 interface RemindersModalProps {
   isOpen: boolean;
@@ -76,13 +77,8 @@ export function RemindersModal({
   };
 
   const handleRequestPermission = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    try {
-      const result = await window.Notification.requestPermission();
-      setPermission(result);
-    } catch {
-      // Ignore permission rejection errors
-    }
+    const res = await requestPushNotificationsWithSound();
+    setPermission(res.status);
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -269,18 +265,20 @@ export function RemindersModal({
               {permission === 'default' && (
                 <button
                   type="button"
-                  onClick={handleRequestPermission}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500/15 border border-orange-500/40 hover:bg-orange-500/25 text-xs font-semibold text-orange-300 transition-colors cursor-pointer"
+                  onClick={() => void handleRequestPermission()}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500/15 border border-orange-500/40 hover:bg-orange-500/25 text-xs font-semibold text-orange-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  Ativar notificações
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Ativar notificações com som</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={onTestReminder}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-zinc-700 hover:border-zinc-600 text-xs font-medium text-zinc-200 hover:bg-zinc-800/70 transition-colors cursor-pointer"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-zinc-700 hover:border-zinc-600 text-xs font-medium text-zinc-200 hover:bg-zinc-800/70 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                Testar lembrete
+                <Volume2 className="w-3.5 h-3.5 shrink-0 text-orange-400" aria-hidden="true" />
+                <span>Testar som e notificação</span>
               </button>
             </div>
           </div>

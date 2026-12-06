@@ -190,7 +190,7 @@ export function BannerManagerModal({
               htmlFor="banner-image-file"
               className="block text-xs font-semibold text-zinc-300 mb-1.5"
             >
-              Imagem do Banner (Horizontal recomendada) *
+              Imagem do Banner (1200x400px recomendada) *
             </label>
             <input
               ref={fileInputRef}
@@ -207,13 +207,13 @@ export function BannerManagerModal({
               </div>
             )}
             {imagePreviewUrl && (
-              <div className="mt-2.5 relative h-[110px] rounded-xl overflow-hidden border border-slate-700 bg-[#1e293b]">
+              <div className="mt-2.5 relative w-full aspect-[3/1] rounded-xl overflow-hidden border border-slate-700 bg-[#0f172a]">
                 <img
                   src={imagePreviewUrl}
                   alt="Prévia do banner"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain block"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/30 to-transparent flex flex-col justify-end p-3">
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/25 to-transparent flex flex-col justify-end p-3">
                   <span className="inline-block w-fit bg-[#22c55e] text-[#052e16] text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full mb-1">
                     {tag}
                   </span>
@@ -388,7 +388,7 @@ export function BannerManagerModal({
                       <img
                         src={banner.imageUrl}
                         alt={banner.title}
-                        className="w-20 h-12 rounded-lg object-cover shrink-0 border border-zinc-700"
+                        className="w-24 aspect-[3/1] rounded-lg object-contain bg-[#0f172a] shrink-0 border border-zinc-700"
                       />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
