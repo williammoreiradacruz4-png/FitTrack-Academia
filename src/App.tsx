@@ -1480,6 +1480,14 @@ export default function App() {
               exercises={activeExercises}
               todayId={todayId}
               todayDateKey={todayDateKey}
+              trainingSplit={
+                studentWorkout?.trainingSplit ??
+                studentAssessments.find((a) =>
+                  !activeStudentGymCode ||
+                  normalizeAcademyCode(a.gymCode || a.academyCode || '') ===
+                    activeStudentGymCode
+                )?.trainingSplit
+              }
             />
           )}
 

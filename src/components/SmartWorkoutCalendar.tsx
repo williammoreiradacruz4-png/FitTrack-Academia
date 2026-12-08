@@ -10,6 +10,7 @@ import {
 import {
   DayOfWeek,
   Exercise,
+  TrainingSplit3x,
   WeekCalendarDay,
   getCurrentWeekDates,
 } from '../types/workout';
@@ -18,6 +19,7 @@ interface SmartWorkoutCalendarProps {
   exercises: Exercise[];
   todayId: DayOfWeek;
   todayDateKey: string;
+  trainingSplit?: TrainingSplit3x;
 }
 
 export function getExercisesForCalendarDay(
@@ -33,6 +35,7 @@ export function SmartWorkoutCalendar({
   exercises,
   todayId,
   todayDateKey,
+  trainingSplit,
 }: SmartWorkoutCalendarProps) {
   const [lockedNotice, setLockedNotice] = useState<string | null>(null);
 
@@ -82,7 +85,13 @@ export function SmartWorkoutCalendar({
   }, [dayStats, todayInfo]);
 
   const frequencyLabel =
-    trainingDaysPerWeek > 0 ? `Treino ${trainingDaysPerWeek}x/semana` : 'Sem dias definidos';
+    trainingDaysPerWeek > 0
+      ? `${
+          trainingDaysPerWeek === 3 && trainingSplit
+            ? `${trainingSplit} · `
+            : ''
+        }Treino ${trainingDaysPerWeek}x/semana`
+      : 'Sem dias definidos';
 
   return (
     <section

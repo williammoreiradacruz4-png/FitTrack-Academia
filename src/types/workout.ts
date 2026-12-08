@@ -246,6 +246,8 @@ export type ActivityLevel =
   | 'Intermediário'
   | 'Avançado';
 
+export type TrainingSplit3x = 'Full Body' | 'ABC';
+
 export type CompositionMethod = 'pollock3' | 'pollock7' | 'bioimpedancia';
 
 export interface StudentAnamnesis {
@@ -318,6 +320,7 @@ export interface StudentWorkoutRecord {
   academyName?: string;
   studentName: string;
   exercises: Exercise[];
+  trainingSplit?: TrainingSplit3x;
   releasedAt: string;
   updatedAt: string;
   lastResetDate?: string;
@@ -392,6 +395,7 @@ export interface PhysicalAssessment {
   parq?: ParqChecklist;
   sleepHours?: number;
   weeklyFrequency?: number;
+  trainingSplit?: TrainingSplit3x;
   clinicalHistory?: string;
   anamnesisSummary?: string;
 

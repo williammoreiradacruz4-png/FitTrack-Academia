@@ -29,6 +29,7 @@ import {
   PosturePhotos,
   StudentGoal,
   StudentProfile,
+  TrainingSplit3x,
   addDaysToDateKey,
   calculateBMI,
   calculateNutritionAndSupplements,
@@ -153,6 +154,7 @@ export function PhysicalAssessmentView({
   const [parq, setParq] = useState<ParqChecklist>(DEFAULT_PARQ);
   const [sleepHours, setSleepHours] = useState('');
   const [weeklyFrequency, setWeeklyFrequency] = useState<number>(3);
+  const [trainingSplit3x, setTrainingSplit3x] = useState<TrainingSplit3x>('Full Body');
   const [clinicalHistory, setClinicalHistory] = useState('');
 
   // Bloco B — Dados Gerais & Sinais Vitais
@@ -228,6 +230,7 @@ export function PhysicalAssessmentView({
   const [isReleasingWorkout, setIsReleasingWorkout] = useState(false);
   const [workoutReleasedMsg, setWorkoutReleasedMsg] = useState('');
   const [workoutErrorMsg, setWorkoutErrorMsg] = useState('');
+  const [fullBodyAppliedMsg, setFullBodyAppliedMsg] = useState('');
 
   // History Search
   const [historySearch, setHistorySearch] = useState('');
@@ -303,8 +306,18 @@ export function PhysicalAssessmentView({
     setBiologicalSex(profile.biologicalSex);
     setStudentPhone(profile.phone ?? '');
     if (profile.goal) setGoal(profile.goal);
+    const prevAssessment = assessments.find(
+      (a) => normalizeCpf(a.studentCpf ?? '') === profile.cpf
+    );
+    if (prevAssessment?.weeklyFrequency) {
+      setWeeklyFrequency(prevAssessment.weeklyFrequency);
+    }
+    if (prevAssessment?.trainingSplit) {
+      setTrainingSplit3x(prevAssessment.trainingSplit);
+    }
     setWorkoutReleasedMsg('');
     setWorkoutErrorMsg('');
+    setFullBodyAppliedMsg('');
     await syncDraftsFromExistingWorkout(profile.cpf);
   };
 
@@ -591,6 +604,7 @@ export function PhysicalAssessmentView({
       parq,
       sleepHours: parseOpt(sleepHours),
       weeklyFrequency,
+      trainingSplit: weeklyFrequency === 3 ? trainingSplit3x : undefined,
       clinicalHistory: clinicalHistory.trim() || undefined,
 
       // Bloco B
@@ -735,6 +749,64 @@ export function PhysicalAssessmentView({
     });
   };
 
+  const handleBuildFullBody3xWorkout = () => {
+    setTrainingSplit3x('Full Body');
+    setWorkoutReleasedMsg('');
+    setWorkoutErrorMsg('');
+
+    const fullBodyDays: DayOfWeek[] = ['seg', 'qua', 'sex'];
+    const sortedLib = sortExercisesAlphabetically(libraryExercises);
+    const hasGenericLegs = sortedLib.some((ex) => ex.muscle === 'Pernas');
+    const targetMuscles = hasGenericLegs
+      ? ['Peito', 'Costas', 'Pernas', 'Ombros', 'Bíceps', 'Tríceps', 'Abdômen']
+      : [
+          'Peito',
+          'Costas',
+          'Quadríceps',
+          'Posterior',
+          'Glúteo',
+          'Ombros',
+          'Bíceps',
+          'Tríceps',
+          'Abdômen',
+        ];
+
+    const pickedIds = new Set<string>();
+    targetMuscles.forEach((muscle) => {
+      const match = sortedLib.find(
+        (ex) => ex.muscle === muscle && !pickedIds.has(ex.id)
+      );
+      if (match) pickedIds.add(match.id);
+    });
+
+    if (pickedIds.size === 0) {
+      setWorkoutErrorMsg(
+        'Adicione exercícios à biblioteca da academia antes de montar o treino Full Body.'
+      );
+      return;
+    }
+
+    const nextDrafts: Record<string, SelectedWorkoutDraft> = {};
+    libraryExercises.forEach((ex) => {
+      const prev = getDraft(ex);
+      const isPicked = pickedIds.has(ex.id);
+      nextDrafts[ex.id] = {
+        ...prev,
+        selected: isPicked,
+        days: isPicked ? [...fullBodyDays] : prev.days,
+      };
+    });
+
+    setLibraryMuscleFilter('Todos');
+    setLibrarySearch('');
+    setDraftByExerciseId(nextDrafts);
+    setFullBodyAppliedMsg(
+      `Full Body 3x montado com ${pickedIds.size} exercício${
+        pickedIds.size === 1 ? '' : 's'
+      } para Seg, Qua e Sex. Revise se desejar e clique em Liberar Treino.`
+    );
+  };
+
   const handleReleaseWorkout = async () => {
     setWorkoutErrorMsg('');
     setWorkoutReleasedMsg('');
@@ -792,6 +864,7 @@ export function PhysicalAssessmentView({
         academyName,
         studentName: targetName || formatCpfMask(cpfDigits),
         exercises: chosenExercises,
+        trainingSplit: weeklyFrequency === 3 ? trainingSplit3x : undefined,
         releasedAt: nowIso,
         updatedAt: nowIso,
         lastResetDate: getLocalDateKey(),
@@ -1195,6 +1268,52 @@ export function PhysicalAssessmentView({
                     </select>
                   </div>
                 </div>
+
+                {weeklyFrequency === 3 && (
+                  <div className="rounded-xl bg-[#14161a] border border-purple-500/35 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-purple-300">
+                        Modelo de treino (3x na semana)
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-400">
+                        Seg · Qua · Sex
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(
+                        [
+                          {
+                            id: 'Full Body' as TrainingSplit3x,
+                            title: 'Full Body (Corpo Inteiro)',
+                            desc: 'Trabalha o corpo todo em cada dia (3x)',
+                          },
+                          {
+                            id: 'ABC' as TrainingSplit3x,
+                            title: 'Divisão ABC (3 dias)',
+                            desc: 'Grupos divididos por dia da semana',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = trainingSplit3x === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setTrainingSplit3x(opt.id)}
+                            className={`min-h-[48px] px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-purple-600/20 border-purple-500 text-zinc-100'
+                                : 'bg-[#0b0c0e] border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                            }`}
+                          >
+                            <p className="text-xs font-bold">{opt.title}</p>
+                            <p className="text-[10px] text-zinc-400 mt-0.5">{opt.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <p className="text-[11px] font-semibold text-zinc-300">
@@ -2130,6 +2249,78 @@ export function PhysicalAssessmentView({
               ))}
             </div>
 
+            {weeklyFrequency === 3 && (
+              <div className="rounded-xl bg-orange-500/10 border border-orange-500/35 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-orange-300">
+                      Opção para aluno 3x na semana
+                    </p>
+                    <p className="text-[11px] text-zinc-300 mt-0.5">
+                      Escolha entre montar um treino Full Body (corpo inteiro) ou divisão ABC.
+                    </p>
+                  </div>
+
+                  <div className="inline-flex p-0.5 rounded-lg bg-[#0b0c0e] border border-zinc-800">
+                    {(['Full Body', 'ABC'] as TrainingSplit3x[]).map((splitOpt) => {
+                      const isActive = trainingSplit3x === splitOpt;
+                      return (
+                        <button
+                          key={splitOpt}
+                          type="button"
+                          onClick={() => {
+                            setTrainingSplit3x(splitOpt);
+                            setFullBodyAppliedMsg('');
+                          }}
+                          className={`min-h-[34px] px-3 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-orange-500 text-zinc-950'
+                              : 'text-zinc-400 hover:text-zinc-100'
+                          }`}
+                        >
+                          {splitOpt === 'Full Body' ? 'Full Body (3x)' : 'Divisão ABC'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {trainingSplit3x === 'Full Body' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleBuildFullBody3xWorkout}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Dumbbell className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Montar Full Body (Seg/Qua/Sex)</span>
+                    </button>
+
+                    {selectedLibraryCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applySchedulePresetToSelected(['seg', 'qua', 'sex']);
+                          setFullBodyAppliedMsg(
+                            'Dias Seg, Qua e Sex aplicados aos exercícios selecionados.'
+                          );
+                        }}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0b0c0e] border border-zinc-700 hover:border-orange-500/60 text-xs font-semibold text-zinc-200 hover:text-orange-300 transition-colors cursor-pointer"
+                      >
+                        Aplicar Seg/Qua/Sex aos marcados
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {fullBodyAppliedMsg && (
+                  <p className="text-[11px] font-medium text-emerald-300">
+                    {fullBodyAppliedMsg}
+                  </p>
+                )}
+              </div>
+            )}
+
             {selectedLibraryCount > 0 && (
               <div className="rounded-xl bg-[#0b0c0e] border border-zinc-800 px-3 py-2.5 space-y-2">
                 <p className="text-[11px] text-zinc-400">
@@ -2139,7 +2330,7 @@ export function PhysicalAssessmentView({
                 <div className="flex flex-wrap gap-1.5">
                   {[
                     { label: '2x (Seg/Qui)', days: ['seg', 'qui'] as DayOfWeek[] },
-                    { label: '3x (Seg/Qua/Sex)', days: ['seg', 'qua', 'sex'] as DayOfWeek[] },
+                    { label: 'Full Body 3x (Seg/Qua/Sex)', days: ['seg', 'qua', 'sex'] as DayOfWeek[] },
                     { label: '4x (Seg/Ter/Qui/Sex)', days: ['seg', 'ter', 'qui', 'sex'] as DayOfWeek[] },
                     { label: '5x (Seg–Sex)', days: ['seg', 'ter', 'qua', 'qui', 'sex'] as DayOfWeek[] },
                     { label: '6x (Seg–Sáb)', days: ['seg', 'ter', 'qua', 'qui', 'sex', 'sab'] as DayOfWeek[] },
@@ -2476,6 +2667,15 @@ export function PhysicalAssessmentView({
                           <>
                             <span aria-hidden="true">·</span>
                             <span>{item.goal}</span>
+                          </>
+                        )}
+                        {item.weeklyFrequency && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {item.weeklyFrequency}x/sem
+                              {item.trainingSplit ? ` (${item.trainingSplit})` : ''}
+                            </span>
                           </>
                         )}
                       </div>

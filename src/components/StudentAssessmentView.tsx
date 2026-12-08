@@ -499,6 +499,7 @@ export function StudentAssessmentView({
                 <span className="text-zinc-400">Frequência semanal: </span>
                 <span className="font-mono font-semibold text-zinc-100">
                   {latest.weeklyFrequency}x / semana
+                  {latest.trainingSplit ? ` · ${latest.trainingSplit}` : ''}
                 </span>
               </div>
             )}
