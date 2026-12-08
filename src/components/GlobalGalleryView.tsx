@@ -9,7 +9,6 @@ import {
   Plus,
   Search,
   Sparkles,
-  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -40,7 +39,6 @@ interface GlobalGalleryViewProps {
     muscleOverrides?: Record<string, ExerciseMuscle>
   ) => Promise<{ addedCount: number; syncedToCloud: boolean }>;
   onGoToLibrary?: () => void;
-  onOpenCreatorAccess?: () => void;
 }
 
 function normalizeMatchKey(ex: Pick<Exercise, 'name' | 'muscle'>): string {
@@ -93,7 +91,6 @@ export function GlobalGalleryView({
   onSelectExercise,
   onImportExercises,
   onGoToLibrary,
-  onOpenCreatorAccess,
 }: GlobalGalleryViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterOption>('Todos');
@@ -293,17 +290,6 @@ export function GlobalGalleryView({
                   : 'Todos já importados'}
             </span>
           </button>
-
-          {onOpenCreatorAccess && (
-            <button
-              type="button"
-              onClick={onOpenCreatorAccess}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-orange-500/45 bg-orange-500/10 hover:bg-orange-500/20 text-xs font-bold text-orange-300 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Sou o Criador · Upload</span>
-            </button>
-          )}
         </div>
       </section>
 
@@ -601,8 +587,8 @@ export function GlobalGalleryView({
               ? 'Assim que o criador do aplicativo cadastrar os exercícios na Galeria Oficial, todos aparecerão aqui automaticamente em tempo real.'
               : 'Tente limpar a busca ou selecionar outro grupo muscular.'}
           </p>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-            {(searchQuery || activeFilter !== 'Todos') && (
+          {(searchQuery || activeFilter !== 'Todos') && (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={() => {
@@ -613,18 +599,8 @@ export function GlobalGalleryView({
               >
                 Limpar filtros
               </button>
-            )}
-            {onOpenCreatorAccess && (
-              <button
-                type="button"
-                onClick={onOpenCreatorAccess}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <Upload className="w-4 h-4" aria-hidden="true" />
-                <span>Sou o Criador · Fazer Upload de Imagens</span>
-              </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </main>

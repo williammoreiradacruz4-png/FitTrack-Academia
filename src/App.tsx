@@ -82,7 +82,6 @@ import { LinkAcademyModal } from './components/LinkAcademyModal';
 import { QrCodeModal } from './components/QrCodeModal';
 import { GlobalGalleryView } from './components/GlobalGalleryView';
 import { BulkGalleryUploadModal } from './components/BulkGalleryUploadModal';
-import { CreatorAccessModal } from './components/CreatorAccessModal';
 import { GalleryImagePickerModal } from './components/GalleryImagePickerModal';
 import { WorkoutMusicPlayer } from './components/WorkoutMusicPlayer';
 import { SystemPlaylistModal } from './components/SystemPlaylistModal';
@@ -209,7 +208,6 @@ export default function App() {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isSystemPlaylistOpen, setIsSystemPlaylistOpen] = useState(false);
   const [isBannerModalOpen, setIsBannerModalOpen] = useState(false);
-  const [isCreatorAccessOpen, setIsCreatorAccessOpen] = useState(false);
   const [isRemindersModalOpen, setIsRemindersModalOpen] = useState(false);
   const [isLinkAcademyModalOpen, setIsLinkAcademyModalOpen] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
@@ -293,7 +291,6 @@ export default function App() {
     setIsBulkModalOpen(false);
     setIsSystemPlaylistOpen(false);
     setIsBannerModalOpen(false);
-    setIsCreatorAccessOpen(false);
     setIsRemindersModalOpen(false);
     setIsQrModalOpen(false);
     setDetailsExercise(null);
@@ -1511,7 +1508,6 @@ export default function App() {
             setProfessorTab('workouts');
             setActiveFilter('Todos');
           }}
-          onOpenCreatorAccess={() => setIsCreatorAccessOpen(true)}
         />
       ) : isProfessor && !isCreator && professorTab === 'assessment' ? (
         <PhysicalAssessmentView
@@ -1947,13 +1943,6 @@ export default function App() {
           onClose={() => setIsSystemPlaylistOpen(false)}
         />
       )}
-
-      {/* Creator Access Modal (Quick switch from Global Gallery) */}
-      <CreatorAccessModal
-        isOpen={isCreatorAccessOpen}
-        onClose={() => setIsCreatorAccessOpen(false)}
-        onAuthenticated={(creatorSession) => handleLogin(creatorSession)}
-      />
 
       {/* Weekly & Water Reminders Modal (Student only) */}
       {!isProfessor && (
