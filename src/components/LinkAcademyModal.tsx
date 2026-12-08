@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Building2, X } from 'lucide-react';
 import { Academy, GALLERY_GYM_CODE, StudentProfile, normalizeAcademyCode } from '../types/workout';
-import { fetchAcademyByCode, saveStudentProfile } from '../utils/fittrackStore';
+import { deleteStudentWorkout, fetchAcademyByCode, saveStudentProfile } from '../utils/fittrackStore';
 
 interface LinkAcademyModalProps {
   isOpen: boolean;
@@ -76,6 +76,11 @@ export function LinkAcademyModal({
         if (!res.syncedToCloud) {
           setErrorMsg('Não foi possível salvar o vínculo no Firebase. Verifique sua conexão.');
           return;
+        }
+
+        const prevCode = normalizeAcademyCode(currentCode ?? '');
+        if (prevCode !== normalizeAcademyCode(academy.gymCode) && studentProfile.cpf) {
+          await deleteStudentWorkout(studentProfile.cpf);
         }
       }
 

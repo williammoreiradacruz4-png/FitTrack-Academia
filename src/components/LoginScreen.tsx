@@ -27,6 +27,7 @@ import {
 } from '../types/workout';
 import {
   deleteAcademyByCode,
+  deleteStudentWorkout,
   fetchAcademyByCode,
   fetchStudentProfileByCpf,
   saveAcademy,
@@ -382,6 +383,8 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
         );
         return;
       }
+
+      await deleteStudentWorkout(cpfDigits);
 
       onLogin({
         role: 'student',

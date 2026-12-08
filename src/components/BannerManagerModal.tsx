@@ -39,6 +39,7 @@ export function BannerManagerModal({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
+  const [imageOnly, setImageOnly] = useState(false);
   const [imagePreviewUrl, setImagePreviewUrl] = useState('');
   const [isProcessingImg, setIsProcessingImg] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -80,10 +81,6 @@ export function BannerManagerModal({
       setErrorMsg('Selecione uma imagem horizontal para o banner.');
       return;
     }
-    if (!cleanTitle) {
-      setErrorMsg('Informe o título em destaque do banner.');
-      return;
-    }
 
     const trimmedLink = linkUrl.trim();
     let safeLink: string | undefined;
@@ -108,6 +105,7 @@ export function BannerManagerModal({
         description: description.trim() || undefined,
         imageUrl: imagePreviewUrl,
         linkUrl: safeLink,
+        imageOnly: Boolean(imageOnly),
         createdAt: new Date().toISOString(),
       };
 
@@ -122,6 +120,7 @@ export function BannerManagerModal({
       setTitle('');
       setDescription('');
       setLinkUrl('');
+      setImageOnly(false);
       setImagePreviewUrl('');
       setTag('Promoção');
       if (fileInputRef.current) {
@@ -210,22 +209,26 @@ export function BannerManagerModal({
               <div className="mt-2.5 relative w-full aspect-[3/1] rounded-xl overflow-hidden border border-slate-700 bg-[#0f172a]">
                 <img
                   src={imagePreviewUrl}
-                  alt="Prévia do banner"
+                  alt={title.trim() || 'Prévia do banner'}
                   className="w-full h-full object-contain block"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/25 to-transparent flex flex-col justify-end p-3">
-                  <span className="inline-block w-fit bg-[#22c55e] text-[#052e16] text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full mb-1">
-                    {tag}
-                  </span>
-                  <p className="text-sm font-extrabold text-white truncate">
-                    {title.trim() || 'Título em Destaque'}
-                  </p>
-                  {description.trim() && (
-                    <p className="text-[11px] text-slate-300 truncate">
-                      {description.trim()}
-                    </p>
-                  )}
-                </div>
+                {!imageOnly && (title.trim() || description.trim()) && (
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/25 to-transparent flex flex-col justify-end p-3">
+                    <span className="inline-block w-fit bg-[#22c55e] text-[#052e16] text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full mb-1">
+                      {tag}
+                    </span>
+                    {title.trim() && (
+                      <p className="text-sm font-extrabold text-white truncate">
+                        {title.trim()}
+                      </p>
+                    )}
+                    {description.trim() && (
+                      <p className="text-[11px] text-slate-300 truncate">
+                        {description.trim()}
+                      </p>
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -251,63 +254,81 @@ export function BannerManagerModal({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="banner-tag-select"
-                className="block text-xs font-semibold text-zinc-300 mb-1.5"
-              >
-                Etiqueta (Tag)
-              </label>
-              <select
-                id="banner-tag-select"
-                value={tag}
-                onChange={(e) => setTag(e.target.value as AcademyBannerTag)}
-                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0b0c0e] border border-zinc-800 text-sm text-zinc-100 focus:outline-none focus:border-[#22c55e]"
-              >
-                {BANNER_TAGS.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
+          <label className="flex items-center gap-2.5 rounded-xl bg-[#0b0c0e] border border-zinc-800 px-3.5 py-2.5 cursor-pointer hover:border-zinc-700 transition-colors">
+            <input
+              type="checkbox"
+              checked={imageOnly}
+              onChange={(e) => setImageOnly(e.target.checked)}
+              className="w-4 h-4 accent-[#22c55e] rounded cursor-pointer shrink-0"
+            />
+            <span className="text-xs font-medium text-zinc-200 select-none">
+              🖼️ Banner Só Imagem (Arte pronta — não exibir texto nem sombra por cima)
+            </span>
+          </label>
+
+          <div
+            className={`space-y-3.5 transition-opacity ${
+              imageOnly ? 'opacity-50' : ''
+            }`}
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="banner-tag-select"
+                  className="block text-xs font-semibold text-zinc-300 mb-1.5"
+                >
+                  Etiqueta (Tag)
+                </label>
+                <select
+                  id="banner-tag-select"
+                  value={tag}
+                  onChange={(e) => setTag(e.target.value as AcademyBannerTag)}
+                  className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0b0c0e] border border-zinc-800 text-sm text-zinc-100 focus:outline-none focus:border-[#22c55e]"
+                >
+                  {BANNER_TAGS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="banner-title-input"
+                  className="block text-xs font-semibold text-zinc-300 mb-1.5"
+                >
+                  Título em Destaque (Opcional)
+                </label>
+                <input
+                  id="banner-title-input"
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Ex: Plano Anual 25% OFF"
+                  maxLength={80}
+                  className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0b0c0e] border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#22c55e]"
+                />
+              </div>
             </div>
 
             <div>
               <label
-                htmlFor="banner-title-input"
+                htmlFor="banner-desc-input"
                 className="block text-xs font-semibold text-zinc-300 mb-1.5"
               >
-                Título em Destaque *
+                Texto curto / Subtítulo (Opcional)
               </label>
               <input
-                id="banner-title-input"
+                id="banner-desc-input"
                 type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Ex: Plano Anual 25% OFF"
-                maxLength={80}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Ex: Válido até sexta-feira na recepção!"
+                maxLength={140}
                 className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0b0c0e] border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#22c55e]"
               />
             </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="banner-desc-input"
-              className="block text-xs font-semibold text-zinc-300 mb-1.5"
-            >
-              Texto curto / Subtítulo
-            </label>
-            <input
-              id="banner-desc-input"
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Ex: Válido até sexta-feira na recepção!"
-              maxLength={140}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0b0c0e] border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#22c55e]"
-            />
           </div>
 
           <div>
@@ -387,14 +408,20 @@ export function BannerManagerModal({
                     <div className="flex items-center gap-3 min-w-0">
                       <img
                         src={banner.imageUrl}
-                        alt={banner.title}
+                        alt={banner.title || 'Banner da academia'}
                         className="w-24 aspect-[3/1] rounded-lg object-contain bg-[#0f172a] shrink-0 border border-zinc-700"
                       />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-block bg-[#22c55e]/20 text-[#22c55e] border border-[#22c55e]/35 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full">
-                            {banner.tag}
-                          </span>
+                          {banner.imageOnly || (!banner.title.trim() && !banner.description?.trim()) ? (
+                            <span className="inline-block bg-zinc-800 text-zinc-200 border border-zinc-700 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full">
+                              Só Imagem
+                            </span>
+                          ) : (
+                            <span className="inline-block bg-[#22c55e]/20 text-[#22c55e] border border-[#22c55e]/35 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full">
+                              {banner.tag}
+                            </span>
+                          )}
                           {safeHref && (
                             <a
                               href={safeHref}
@@ -408,9 +435,11 @@ export function BannerManagerModal({
                           )}
                         </div>
                         <p className="text-xs font-bold text-zinc-100 truncate mt-0.5">
-                          {banner.title}
+                          {banner.title.trim() ||
+                            (!banner.imageOnly && banner.description?.trim()) ||
+                            'Banner Só Imagem (arte pronta)'}
                         </p>
-                        {banner.description && (
+                        {!banner.imageOnly && banner.title.trim() && banner.description && (
                           <p className="text-[11px] text-zinc-400 truncate">
                             {banner.description}
                           </p>

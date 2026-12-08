@@ -27,6 +27,7 @@ import {
   FilterOption,
   GALLERY_GYM_CODE,
   MUSCLE_GROUPS,
+  PhysicalAssessment,
   ReminderSettings,
   StudentProfile,
   StudentWorkoutRecord,
@@ -50,6 +51,7 @@ import {
   saveLibraryExercise,
   subscribeAcademyBanners,
   subscribeAcademyByCode,
+  subscribeAssessmentsByStudentCpf,
   subscribeGlobalGallery,
   subscribeLibraryByGym,
   subscribeStudentProfileByCpf,
@@ -160,6 +162,8 @@ export default function App() {
   const [academyBanners, setAcademyBanners] = useState<AcademyBanner[]>([]);
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(null);
   const [studentWorkout, setStudentWorkout] = useState<StudentWorkoutRecord | null>(null);
+  const [studentAssessments, setStudentAssessments] = useState<PhysicalAssessment[]>([]);
+  const [studentAssessmentsLoaded, setStudentAssessmentsLoaded] = useState(false);
   const [isCheckingWorkout, setIsCheckingWorkout] = useState(false);
   const [workoutPlan] = useState<WorkoutPlan>(loadInitialPlan);
   const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(loadInitialReminders);
@@ -245,6 +249,8 @@ export default function App() {
     setAcademyBanners([]);
     setStudentProfile(null);
     setStudentWorkout(null);
+    setStudentAssessments([]);
+    setStudentAssessmentsLoaded(false);
     autoResetDoneKeyRef.current = '';
     setAutoResetNotice(null);
     setProfessorTab('workouts');
@@ -278,8 +284,30 @@ export default function App() {
     session?.role === 'student'
       ? (session.cpf ?? normalizeCpf(session.identifier))
       : '';
+  const activeStudentGymCode = normalizeAcademyCode(
+    session?.academyCode ?? studentProfile?.academyCode ?? ''
+  );
+  const studentHasAcademyAssessment = useMemo(() => {
+    if (session?.role !== 'student' || !studentAssessmentsLoaded) return false;
+    return studentAssessments.some((a) => {
+      if (!activeStudentGymCode) return true;
+      const aGym = normalizeAcademyCode(a.gymCode || a.academyCode || '');
+      return aGym === activeStudentGymCode;
+    });
+  }, [
+    session?.role,
+    studentAssessmentsLoaded,
+    studentAssessments,
+    activeStudentGymCode,
+  ]);
   const studentHasWorkout = Boolean(
-    studentWorkout && studentWorkout.exercises.length > 0
+    studentWorkout &&
+      studentWorkout.exercises.length > 0 &&
+      (!activeStudentGymCode ||
+        normalizeAcademyCode(
+          studentWorkout.gymCode || studentWorkout.academyCode || ''
+        ) === activeStudentGymCode) &&
+      studentHasAcademyAssessment
   );
   const activeExercises = isProfessor
     ? exercises
@@ -322,27 +350,44 @@ export default function App() {
     };
   }, [session?.role, isCreator]);
 
-  // Load & subscribe in real time to personalized workout + profile when a student logs in
+  // Load & subscribe in real time to personalized workout + profile + assessments when a student logs in
   useEffect(() => {
     if (!session || session.role !== 'student' || studentCpf.length !== 11) {
       setStudentProfile(null);
       setStudentWorkout(null);
+      setStudentAssessments([]);
+      setStudentAssessmentsLoaded(false);
       return;
     }
+
+    setStudentAssessmentsLoaded(false);
 
     const unsubProfile = subscribeStudentProfileByCpf(studentCpf, (prof) => {
       setStudentProfile(prof);
     });
 
-    const unsubWorkout = subscribeStudentWorkout(studentCpf, (record) => {
-      setStudentWorkout(record);
-    });
+    const unsubWorkout = subscribeStudentWorkout(
+      studentCpf,
+      (record) => {
+        setStudentWorkout(record);
+      },
+      activeStudentGymCode
+    );
+
+    const unsubAssessments = subscribeAssessmentsByStudentCpf(
+      studentCpf,
+      (list) => {
+        setStudentAssessments(list);
+        setStudentAssessmentsLoaded(true);
+      }
+    );
 
     return () => {
       unsubProfile();
       unsubWorkout();
+      unsubAssessments();
     };
-  }, [session?.role, studentCpf]);
+  }, [session?.role, studentCpf, activeStudentGymCode]);
 
   const activeBannerGymCode = normalizeAcademyCode(
     session?.academyCode ??
@@ -384,8 +429,11 @@ export default function App() {
             window.localStorage.setItem(storageKey, JSON.stringify(mergedIds));
 
             const newest = newBanners[0];
+            const notifTitle = newest.title?.trim()
+              ? `${newest.tag}: ${newest.title.trim()}`
+              : `Nova novidade na academia (${newest.tag})`;
             void showAppPushNotification(
-              `${newest.tag}: ${newest.title}`,
+              notifTitle,
               newest.description || 'Confira a novidade publicada no topo do aplicativo!',
               {
                 tag: `banner-${newest.id}`,
@@ -565,7 +613,10 @@ export default function App() {
     if (studentCpf.length !== 11) return;
     setIsCheckingWorkout(true);
     try {
-      const record = await fetchStudentWorkoutByCpf(studentCpf);
+      const record = await fetchStudentWorkoutByCpf(
+        studentCpf,
+        activeStudentGymCode
+      );
       setStudentWorkout(record);
     } finally {
       setIsCheckingWorkout(false);
@@ -1346,6 +1397,7 @@ export default function App() {
         <StudentAssessmentView
           studentCpf={studentCpf}
           studentName={session.name}
+          academyCode={activeStudentGymCode}
         />
       ) : !isProfessor && !studentHasWorkout ? (
         <StudentWaitingScreen
@@ -1772,6 +1824,9 @@ export default function App() {
           studentProfile={studentProfile}
           onClose={() => setIsLinkAcademyModalOpen(false)}
           onLinked={(academy: Academy, updatedProfile: StudentProfile | null) => {
+            if (normalizeAcademyCode(academy.code) !== activeStudentGymCode) {
+              setStudentWorkout(null);
+            }
             if (updatedProfile) setStudentProfile(updatedProfile);
             setSession((prev) =>
               prev

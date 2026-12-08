@@ -178,37 +178,44 @@ export function PromoBannerCarousel({ banners }: PromoBannerCarouselProps) {
         >
           {extendedSlides.map(({ banner, key }) => {
             const safeHref = getSafeBannerHref(banner.linkUrl);
+            const hasTitle = Boolean(banner.title?.trim());
+            const hasDescription = Boolean(banner.description?.trim());
+            const showOverlay = !banner.imageOnly && (hasTitle || hasDescription);
             const slideContent = (
               <>
                 <img
                   src={banner.imageUrl}
-                  alt={banner.title}
+                  alt={banner.title || banner.description || 'Banner promocional da academia'}
                   decoding="async"
                   className="w-full h-full object-contain block select-none"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/20 to-transparent flex flex-col justify-end px-3 py-2 sm:px-4 sm:py-3.5">
-                  {safeHref && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950/70 border border-white/15 text-[10px] font-semibold text-slate-200 backdrop-blur-sm"
-                    >
-                      <span>Abrir</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </span>
-                  )}
+                {showOverlay && (
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/20 to-transparent flex flex-col justify-end px-3 py-2 sm:px-4 sm:py-3.5">
+                    {safeHref && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950/70 border border-white/15 text-[10px] font-semibold text-slate-200 backdrop-blur-sm"
+                      >
+                        <span>Abrir</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </span>
+                    )}
 
-                  <span className="inline-block w-fit bg-[#22c55e] text-[#052e16] text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-full mb-0.5 sm:mb-1">
-                    {banner.tag}
-                  </span>
-                  <h3 className="text-sm sm:text-base font-extrabold text-white leading-tight pr-14 truncate">
-                    {banner.title}
-                  </h3>
-                  {banner.description && (
-                    <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5 truncate pr-14">
-                      {banner.description}
-                    </p>
-                  )}
-                </div>
+                    <span className="inline-block w-fit bg-[#22c55e] text-[#052e16] text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-full mb-0.5 sm:mb-1">
+                      {banner.tag}
+                    </span>
+                    {hasTitle && (
+                      <h3 className="text-sm sm:text-base font-extrabold text-white leading-tight pr-14 truncate">
+                        {banner.title}
+                      </h3>
+                    )}
+                    {hasDescription && (
+                      <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5 truncate pr-14">
+                        {banner.description}
+                      </p>
+                    )}
+                  </div>
+                )}
               </>
             );
 
@@ -278,7 +285,7 @@ export function PromoBannerCarousel({ banners }: PromoBannerCarouselProps) {
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    aria-label={`Ir para banner ${idx + 1}: ${banner.title}`}
+                    aria-label={`Ir para banner ${idx + 1}: ${banner.title || 'arte pronta'}`}
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();

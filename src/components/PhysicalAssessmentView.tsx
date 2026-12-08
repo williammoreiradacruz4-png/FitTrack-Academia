@@ -260,7 +260,7 @@ export function PhysicalAssessmentView({
   }, [academyCode]);
 
   const syncDraftsFromExistingWorkout = async (cpfDigits: string) => {
-    const existing = await fetchStudentWorkoutByCpf(cpfDigits);
+    const existing = await fetchStudentWorkoutByCpf(cpfDigits, academyCode);
     const nextDrafts: Record<string, SelectedWorkoutDraft> = {};
 
     libraryExercises.forEach((libEx) => {
@@ -441,6 +441,10 @@ export function PhysicalAssessmentView({
       (a) => normalizeCpf(a.studentCpf ?? '') === targetCpf
     );
   }, [assessments, foundStudent, cpfSearchInput]);
+
+  const activeLookupCpf = foundStudent?.cpf ?? normalizeCpf(cpfSearchInput);
+  const hasSavedAssessmentForStudent =
+    activeLookupCpf.length === 11 && selectedStudentAssessments.length > 0;
 
   const filteredLibraryExercises = useMemo(() => {
     const q = librarySearch.trim().toLowerCase();
@@ -745,6 +749,13 @@ export function PhysicalAssessmentView({
       return;
     }
 
+    if (!hasSavedAssessmentForStudent) {
+      setWorkoutErrorMsg(
+        'Realize e salve a avaliação física deste aluno antes de liberar o treino.'
+      );
+      return;
+    }
+
     const chosenExercises: Exercise[] = sortExercisesAlphabetically(
       libraryExercises
         .filter((ex) => draftByExerciseId[ex.id]?.selected)
@@ -902,8 +913,8 @@ export function PhysicalAssessmentView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[240px] overflow-y-auto pr-1">
               {registeredStudents.map((st) => {
                 const isSelected = foundStudent?.cpf === st.cpf;
-                const hasActiveWorkout = Boolean(workoutStatusMap[st.cpf]);
                 const latestAv = latestAssessmentByCpf[st.cpf];
+                const hasActiveWorkout = Boolean(workoutStatusMap[st.cpf] && latestAv);
                 const reeval = getReassessmentStatus(latestAv?.nextReassessmentDate);
 
                 return (
@@ -941,10 +952,18 @@ export function PhysicalAssessmentView({
                     </div>
                     <span
                       className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                        hasActiveWorkout ? 'text-orange-400' : 'text-amber-400'
+                        hasActiveWorkout
+                          ? 'text-orange-400'
+                          : latestAv
+                            ? 'text-purple-300'
+                            : 'text-amber-400'
                       }`}
                     >
-                      {hasActiveWorkout ? 'Treino ativo' : 'Aguardando treino'}
+                      {hasActiveWorkout
+                        ? 'Treino ativo'
+                        : latestAv
+                          ? 'Avaliado · Aguardando treino'
+                          : 'Aguardando avaliação'}
                     </span>
                   </button>
                 );
@@ -2318,6 +2337,15 @@ export function PhysicalAssessmentView({
             })}
           </div>
 
+          {activeLookupCpf.length === 11 && !hasSavedAssessmentForStudent && (
+            <div className="flex items-start gap-2 text-xs font-medium text-amber-300 bg-amber-500/10 border border-amber-500/35 rounded-xl px-3.5 py-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
+              <span>
+                Treino bloqueado: realize e salve a avaliação física deste aluno ao lado antes de liberar o treino.
+              </span>
+            </div>
+          )}
+
           {workoutErrorMsg && (
             <p className="text-xs font-medium text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3.5 py-2.5">
               {workoutErrorMsg}
@@ -2334,8 +2362,8 @@ export function PhysicalAssessmentView({
           <button
             type="button"
             onClick={() => void handleReleaseWorkout()}
-            disabled={isReleasingWorkout}
-            className="w-full min-h-[48px] rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-60 text-zinc-950 text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            disabled={isReleasingWorkout || (activeLookupCpf.length === 11 && !hasSavedAssessmentForStudent)}
+            className="w-full min-h-[48px] rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Send className="w-4 h-4" aria-hidden="true" />
             <span>

@@ -720,6 +720,21 @@ export async function saveStudentWorkout(
   }
 }
 
+export async function deleteStudentWorkout(rawCpf: string): Promise<void> {
+  const cpf = normalizeCpf(rawCpf);
+  if (cpf.length !== 11 || isBrowserOffline()) return;
+
+  try {
+    await deleteDoc(doc(db, 'fittrack_student_workouts', cpf));
+  } catch (error) {
+    logFirestoreError(
+      error,
+      OperationType.DELETE,
+      `fittrack_student_workouts/${cpf}`
+    );
+  }
+}
+
 export async function updateStudentWorkoutExercises(
   rawCpf: string,
   exercises: Exercise[],
@@ -745,15 +760,26 @@ export async function updateStudentWorkoutExercises(
 }
 
 export async function fetchStudentWorkoutByCpf(
-  rawCpf: string
+  rawCpf: string,
+  expectedGymCode?: string
 ): Promise<StudentWorkoutRecord | null> {
   const cpf = normalizeCpf(rawCpf);
   if (cpf.length !== 11 || isBrowserOffline()) return null;
+
+  const cleanExpectedGym = expectedGymCode
+    ? normalizeAcademyCode(expectedGymCode)
+    : '';
 
   try {
     const snap = await getDoc(doc(db, 'fittrack_student_workouts', cpf));
     if (snap.exists()) {
       const data = snap.data() as StudentWorkoutRecord;
+      const recordGym = normalizeAcademyCode(
+        data.gymCode || data.academyCode || ''
+      );
+      if (cleanExpectedGym && recordGym !== cleanExpectedGym) {
+        return null;
+      }
       return {
         ...data,
         exercises: Array.isArray(data.exercises)
@@ -774,7 +800,8 @@ export async function fetchStudentWorkoutByCpf(
 
 export function subscribeStudentWorkout(
   rawCpf: string,
-  onUpdate: (record: StudentWorkoutRecord | null) => void
+  onUpdate: (record: StudentWorkoutRecord | null) => void,
+  expectedGymCode?: string
 ): Unsubscribe {
   const cpf = normalizeCpf(rawCpf);
   if (cpf.length !== 11) {
@@ -782,11 +809,22 @@ export function subscribeStudentWorkout(
     return () => undefined;
   }
 
+  const cleanExpectedGym = expectedGymCode
+    ? normalizeAcademyCode(expectedGymCode)
+    : '';
+
   return onSnapshot(
     doc(db, 'fittrack_student_workouts', cpf),
     (snap) => {
       if (snap.exists()) {
         const data = snap.data() as StudentWorkoutRecord;
+        const recordGym = normalizeAcademyCode(
+          data.gymCode || data.academyCode || ''
+        );
+        if (cleanExpectedGym && recordGym !== cleanExpectedGym) {
+          onUpdate(null);
+          return;
+        }
         onUpdate({
           ...data,
           exercises: Array.isArray(data.exercises)
@@ -1546,6 +1584,8 @@ export async function saveAcademyBanner(
   const docId = getBannerDocId(cleanCode, banner.id);
   const payload = sanitizeForFirestore({
     ...banner,
+    title: typeof banner.title === 'string' ? banner.title : '',
+    imageOnly: Boolean(banner.imageOnly),
     gymCode: bannerGymKey,
     academyCode: cleanCode,
     updatedAt: new Date().toISOString(),
@@ -1601,15 +1641,16 @@ export function subscribeAcademyBanners(
       const list: AcademyBanner[] = [];
       snap.forEach((docSnap) => {
         const raw = docSnap.data() as AcademyBanner & { academyCode?: string };
-        if (raw && raw.id && raw.title && raw.imageUrl) {
+        if (raw && raw.id && raw.imageUrl) {
           list.push({
             id: raw.id,
             gymCode: raw.academyCode || cleanCode,
             tag: raw.tag || 'Promoção',
-            title: raw.title,
+            title: typeof raw.title === 'string' ? raw.title : '',
             description: raw.description,
             imageUrl: raw.imageUrl,
             linkUrl: raw.linkUrl,
+            imageOnly: Boolean(raw.imageOnly),
             createdAt: raw.createdAt || '',
           });
         }

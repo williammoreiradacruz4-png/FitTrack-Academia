@@ -357,6 +357,7 @@ export interface AcademyBanner {
   description?: string;
   imageUrl: string;
   linkUrl?: string;
+  imageOnly?: boolean;
   createdAt: string;
 }
 

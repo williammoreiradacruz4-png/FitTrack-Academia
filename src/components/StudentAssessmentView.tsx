@@ -17,6 +17,7 @@ import {
   calculateWHR,
   formatDateBr,
   getReassessmentStatus,
+  normalizeAcademyCode,
 } from '../types/workout';
 import {
   fetchAssessmentsByStudentCpf,
@@ -27,6 +28,7 @@ import { AssessmentEvolutionSection } from './AssessmentEvolutionSection';
 interface StudentAssessmentViewProps {
   studentCpf: string;
   studentName: string;
+  academyCode?: string;
 }
 
 const DEVIATION_LABELS: Array<{
@@ -53,15 +55,27 @@ const PARQ_LABELS: Array<{
 export function StudentAssessmentView({
   studentCpf,
   studentName,
+  academyCode,
 }: StudentAssessmentViewProps) {
   const [assessments, setAssessments] = useState<PhysicalAssessment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  const cleanAcademyCode = normalizeAcademyCode(academyCode ?? '');
+
+  const filterByAcademy = (list: PhysicalAssessment[]) => {
+    if (!cleanAcademyCode) return list;
+    return list.filter(
+      (a) =>
+        normalizeAcademyCode(a.gymCode || a.academyCode || '') ===
+        cleanAcademyCode
+    );
+  };
 
   const loadData = async () => {
     setIsLoading(true);
     try {
       const list = await fetchAssessmentsByStudentCpf(studentCpf);
-      setAssessments(list);
+      setAssessments(filterByAcademy(list));
     } finally {
       setIsLoading(false);
     }
@@ -70,11 +84,11 @@ export function StudentAssessmentView({
   useEffect(() => {
     setIsLoading(true);
     const unsubscribe = subscribeAssessmentsByStudentCpf(studentCpf, (list) => {
-      setAssessments(list);
+      setAssessments(filterByAcademy(list));
       setIsLoading(false);
     });
     return () => unsubscribe();
-  }, [studentCpf]);
+  }, [studentCpf, cleanAcademyCode]);
 
   const latest = assessments[0] ?? null;
 
