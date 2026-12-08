@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, Dumbbell, Play, Pause, RotateCcw, Timer } from 'lucide-react';
 import { Exercise, FilterOption, MUSCLE_GROUPS, ReminderSettings, UNASSIGNED_MUSCLE } from '../types/workout';
+import { matchesMuscleFilter } from '../utils/muscleOrganization';
 import { PWAInstallButton } from './PWAInstallButton';
 import { WaterTrackerCard } from './WaterTrackerCard';
 
@@ -338,12 +339,13 @@ export function WorkoutSummary({
               </button>
             )}
             {groupStats.map(({ group, done, total }) => {
-              const isSelected = activeFilter === group;
+              const isSelected =
+                activeFilter !== 'Todos' && matchesMuscleFilter(group, activeFilter);
               return (
                 <button
                   key={group}
                   type="button"
-                  onClick={() => onSelectFilter(isSelected ? 'Todos' : group)}
+                  onClick={() => onSelectFilter(activeFilter === group ? 'Todos' : group)}
                   className={`w-full min-h-[44px] py-2 px-2 -mx-2 rounded-lg flex items-center justify-between text-sm transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-orange-500/10 text-orange-300 font-semibold'

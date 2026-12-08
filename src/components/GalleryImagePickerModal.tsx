@@ -5,8 +5,11 @@ import {
   ExerciseMuscle,
   MUSCLE_GROUPS,
   UNASSIGNED_MUSCLE,
-  sortExercisesAlphabetically,
 } from '../types/workout';
+import {
+  sortExercisesAnatomically,
+  withAutoDetectedMuscle,
+} from '../utils/muscleOrganization';
 
 interface GalleryImagePickerModalProps {
   isOpen: boolean;
@@ -47,7 +50,10 @@ export function GalleryImagePickerModal({
   }, [isOpen, onClose]);
 
   const exercisesWithImages = useMemo(
-    () => galleryExercises.filter((ex) => Boolean(ex.imageUrl?.trim())),
+    () =>
+      galleryExercises
+        .filter((ex) => Boolean(ex.imageUrl?.trim()))
+        .map(withAutoDetectedMuscle),
     [galleryExercises]
   );
 
@@ -67,7 +73,7 @@ export function GalleryImagePickerModal({
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return sortExercisesAlphabetically(
+    return sortExercisesAnatomically(
       exercisesWithImages.filter((ex) => {
         const matchesFilter = activeFilter === 'Todos' || ex.muscle === activeFilter;
         const matchesSearch =

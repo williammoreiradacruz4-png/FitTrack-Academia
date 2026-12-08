@@ -461,17 +461,19 @@ export function PhysicalAssessmentView({
 
   const filteredLibraryExercises = useMemo(() => {
     const q = librarySearch.trim().toLowerCase();
-    return sortExercisesAlphabetically(
-      libraryExercises.filter((ex) => {
-        const matchesFilter =
-          libraryMuscleFilter === 'Todos' || ex.muscle === libraryMuscleFilter;
-        const matchesSearch =
-          !q ||
-          ex.name.toLowerCase().includes(q) ||
-          ex.muscle.toLowerCase().includes(q);
-        return matchesFilter && matchesSearch;
-      })
-    );
+    const seenIds = new Set<string>();
+    const filtered = libraryExercises.filter((ex) => {
+      if (seenIds.has(ex.id)) return false;
+      seenIds.add(ex.id);
+      const matchesFilter =
+        libraryMuscleFilter === 'Todos' || ex.muscle === libraryMuscleFilter;
+      const matchesSearch =
+        !q ||
+        ex.name.toLowerCase().includes(q) ||
+        ex.muscle.toLowerCase().includes(q);
+      return matchesFilter && matchesSearch;
+    });
+    return sortExercisesAlphabetically(filtered);
   }, [libraryExercises, libraryMuscleFilter, librarySearch]);
 
   const selectedLibraryCount = useMemo(
@@ -828,9 +830,22 @@ export function PhysicalAssessmentView({
       return;
     }
 
+    const seenChosenIds = new Set<string>();
+    const seenChosenKeys = new Set<string>();
     const chosenExercises: Exercise[] = sortExercisesAlphabetically(
       libraryExercises
-        .filter((ex) => draftByExerciseId[ex.id]?.selected)
+        .filter((ex) => {
+          if (!draftByExerciseId[ex.id]?.selected) return false;
+          const normKey = `${ex.muscle}::${ex.name
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim()
+            .toLowerCase()}`;
+          if (seenChosenIds.has(ex.id) || seenChosenKeys.has(normKey)) return false;
+          seenChosenIds.add(ex.id);
+          seenChosenKeys.add(normKey);
+          return true;
+        })
         .map((libEx) => {
           const draft = getDraft(libEx);
           const isCardio = libEx.muscle === 'Cardio';

@@ -23,7 +23,6 @@ import {
   DayOfWeek,
   Exercise,
   ExerciseMuscle,
-  FILTER_OPTIONS,
   FilterOption,
   GALLERY_GYM_CODE,
   MUSCLE_GROUPS,
@@ -40,8 +39,15 @@ import {
   getTodayDayId,
   normalizeAcademyCode,
   normalizeCpf,
-  sortExercisesAlphabetically,
 } from './types/workout';
+import {
+  ANATOMICAL_MUSCLE_ORDER,
+  STUDENT_QUICK_FILTERS,
+  groupExercisesAnatomically,
+  matchesMuscleFilter,
+  sortExercisesAnatomically,
+  withAutoDetectedMuscle,
+} from './utils/muscleOrganization';
 import { compressImageFile, compressLogoFile } from './utils/imageCompression';
 import {
   deleteLibraryExercise,
@@ -62,6 +68,7 @@ import {
 import { Header } from './components/Header';
 import { WorkoutSummary } from './components/WorkoutSummary';
 import { ExerciseCard } from './components/ExerciseCard';
+import { MuscleGroupSection } from './components/MuscleGroupSection';
 import { ExerciseModal } from './components/ExerciseModal';
 import { ExerciseDetailsModal } from './components/ExerciseDetailsModal';
 import { RemindersModal } from './components/RemindersModal';
@@ -91,6 +98,29 @@ import {
 const PLAN_STORAGE_KEY = 'fittrack_plan_v1';
 const REMINDERS_STORAGE_KEY = 'fittrack_reminders_v1';
 const SESSION_STORAGE_KEY = 'fittrack_session_v1';
+
+function normalizeExerciseNameKey(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function dedupeExercisesList(list: Exercise[]): Exercise[] {
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const out: Exercise[] = [];
+  for (const ex of list) {
+    if (!ex || !ex.id) continue;
+    const matchKey = `${ex.muscle}::${normalizeExerciseNameKey(ex.name)}`;
+    if (seenIds.has(ex.id) || seenKeys.has(matchKey)) continue;
+    seenIds.add(ex.id);
+    seenKeys.add(matchKey);
+    out.push(ex);
+  }
+  return out;
+}
 
 interface UndoToastState {
   message: string;
@@ -174,6 +204,7 @@ export default function App() {
   });
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterOption>('Todos');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isSystemPlaylistOpen, setIsSystemPlaylistOpen] = useState(false);
@@ -705,21 +736,21 @@ export default function App() {
   const handleUndo = () => {
     if (!undoToast) return;
     if (isProfessor) {
+      const safePrevious = dedupeExercisesList(undoToast.previousExercises);
       const currentIds = new Set(exercises.map((ex) => ex.id));
-      const restored = undoToast.previousExercises.filter(
-        (ex) => !currentIds.has(ex.id)
-      );
-      setExercises(undoToast.previousExercises);
+      const restored = safePrevious.filter((ex) => !currentIds.has(ex.id));
+      setExercises(safePrevious);
       if (professorGymCode) {
         restored.forEach((ex) => {
           void saveLibraryExercise(professorGymCode, ex);
         });
       }
     } else if (studentCpf) {
+      const safePrevious = dedupeExercisesList(undoToast.previousExercises);
       setStudentWorkout((prev) =>
-        prev ? { ...prev, exercises: undoToast.previousExercises } : prev
+        prev ? { ...prev, exercises: safePrevious } : prev
       );
-      void updateStudentWorkoutExercises(studentCpf, undoToast.previousExercises);
+      void updateStudentWorkoutExercises(studentCpf, safePrevious);
     }
     setUndoToast(null);
     if (toastTimerRef.current) {
@@ -743,16 +774,18 @@ export default function App() {
   }, [activeDay, availableDays, isProfessor, todayId]);
 
   const dayScopedExercises = useMemo(() => {
-    const scoped = isProfessor
-      ? activeExercises
-      : getExercisesForCalendarDay(activeExercises, todayId);
-    return sortExercisesAlphabetically(scoped);
+    const scoped = (
+      isProfessor
+        ? activeExercises
+        : getExercisesForCalendarDay(activeExercises, todayId)
+    ).map(withAutoDetectedMuscle);
+    return sortExercisesAnatomically(scoped);
   }, [isProfessor, activeExercises, todayId]);
 
   const filteredExercises = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
     return dayScopedExercises.filter((ex) => {
-      const matchesFilter = activeFilter === 'Todos' || ex.muscle === activeFilter;
+      const matchesFilter = matchesMuscleFilter(ex.muscle, activeFilter);
       const matchesSearch =
         !normalizedSearch ||
         ex.name.toLowerCase().includes(normalizedSearch) ||
@@ -760,6 +793,11 @@ export default function App() {
       return matchesFilter && matchesSearch;
     });
   }, [dayScopedExercises, activeFilter, searchQuery]);
+
+  const groupedExercises = useMemo(
+    () => groupExercisesAnatomically(filteredExercises),
+    [filteredExercises]
+  );
 
   const completedCount = useMemo(
     () => dayScopedExercises.filter((ex) => ex.completed).length,
@@ -776,15 +814,62 @@ export default function App() {
 
   const libraryFilterTabs = useMemo<FilterOption[]>(() => {
     if (!isProfessor) {
-      const present = new Set(dayScopedExercises.map((ex) => ex.muscle));
-      const groups = MUSCLE_GROUPS.filter((g) => present.has(g));
-      return groups.length > 0 ? ['Todos', ...groups] : ['Todos'];
+      const hasCardio = dayScopedExercises.some((ex) => ex.muscle === 'Cardio');
+      return hasCardio
+        ? [...STUDENT_QUICK_FILTERS, 'Cardio']
+        : STUDENT_QUICK_FILTERS;
     }
-    if (isProfessor && unassignedCount > 0) {
-      return ['Todos', UNASSIGNED_MUSCLE, ...MUSCLE_GROUPS];
+
+    const present = new Set(dayScopedExercises.map((ex) => ex.muscle));
+    const tabs: FilterOption[] = ['Todos'];
+    if (unassignedCount > 0) {
+      tabs.push(UNASSIGNED_MUSCLE);
     }
-    return FILTER_OPTIONS;
+    const baseProfOrder: FilterOption[] = [
+      'Peito',
+      'Costas',
+      'Pernas',
+      'Ombros',
+      'Braços',
+      'Bíceps',
+      'Tríceps',
+      'Abdômen',
+      'Cardio',
+    ];
+    tabs.push(...baseProfOrder);
+    MUSCLE_GROUPS.forEach((g) => {
+      if (!ANATOMICAL_MUSCLE_ORDER.includes(g) && present.has(g) && !tabs.includes(g)) {
+        tabs.push(g);
+      }
+    });
+    return tabs;
   }, [isProfessor, unassignedCount, dayScopedExercises]);
+
+  const forceExpandAllSections =
+    activeFilter !== 'Todos' || searchQuery.trim().length > 0;
+
+  const toggleGroupCollapse = (muscle: ExerciseMuscle) => {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [muscle]: !prev[muscle],
+    }));
+  };
+
+  const areAllSectionsCollapsed =
+    groupedExercises.length > 0 &&
+    groupedExercises.every((sec) => Boolean(collapsedGroups[sec.muscle]));
+
+  const handleToggleAllSections = () => {
+    if (areAllSectionsCollapsed) {
+      setCollapsedGroups({});
+    } else {
+      const next: Record<string, boolean> = {};
+      groupedExercises.forEach((sec) => {
+        next[sec.muscle] = true;
+      });
+      setCollapsedGroups(next);
+    }
+  };
 
   useEffect(() => {
     setActiveFilter('Todos');
@@ -1014,16 +1099,28 @@ export default function App() {
     data: Omit<Exercise, 'id' | 'completed'>,
     existingId?: string
   ) => {
-    if (existingId) {
-      const target = exercises.find((ex) => ex.id === existingId);
+    const normalizedNewName = normalizeExerciseNameKey(data.name);
+    const duplicateTarget = !existingId
+      ? exercisesRef.current.find(
+          (ex) =>
+            normalizeExerciseNameKey(ex.name) === normalizedNewName &&
+            ex.muscle === data.muscle
+        )
+      : undefined;
+    const resolvedExistingId = existingId ?? duplicateTarget?.id;
+
+    if (resolvedExistingId) {
+      const target = exercisesRef.current.find((ex) => ex.id === resolvedExistingId);
       const updatedExercise: Exercise | null = target
         ? { ...target, ...data, gymCode: professorGymCode || target.gymCode }
         : null;
       setExercises((prev) =>
-        prev.map((ex) =>
-          ex.id === existingId
-            ? { ...ex, ...data, gymCode: professorGymCode || ex.gymCode }
-            : ex
+        dedupeExercisesList(
+          prev.map((ex) =>
+            ex.id === resolvedExistingId
+              ? { ...ex, ...data, gymCode: professorGymCode || ex.gymCode }
+              : ex
+          )
         )
       );
       if (professorGymCode && updatedExercise) {
@@ -1041,12 +1138,12 @@ export default function App() {
     }
 
     const newExercise: Exercise = {
-      id: `ex-${Date.now()}`,
+      id: `ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       completed: false,
       gymCode: professorGymCode || undefined,
       ...data,
     };
-    setExercises((prev) => [newExercise, ...prev]);
+    setExercises((prev) => dedupeExercisesList([newExercise, ...prev]));
     if (professorGymCode) {
       void saveLibraryExercise(professorGymCode, newExercise).then((res) => {
         if (!res.syncedToCloud) {
@@ -1064,12 +1161,26 @@ export default function App() {
   };
 
   const handleDeleteExercise = (id: string) => {
-    const target = exercises.find((ex) => ex.id === id);
+    const target = exercisesRef.current.find((ex) => ex.id === id);
     if (!target) return;
-    const snapshot = exercises;
-    setExercises((prev) => prev.filter((ex) => ex.id !== id));
+    const snapshot = exercisesRef.current;
+    const targetNormName = normalizeExerciseNameKey(target.name);
+    setExercises((prev) =>
+      prev.filter(
+        (ex) =>
+          ex.id !== id &&
+          !(
+            normalizeExerciseNameKey(ex.name) === targetNormName &&
+            ex.muscle === target.muscle
+          )
+      )
+    );
+    setDetailsExercise((prev) => (prev && prev.id === id ? null : prev));
     if (professorGymCode) {
-      void deleteLibraryExercise(professorGymCode, id).then((res) => {
+      void deleteLibraryExercise(professorGymCode, id, {
+        name: target.name,
+        muscle: target.muscle,
+      }).then((res) => {
         if (!res.syncedToCloud) {
           setSyncWarning(
             'Não foi possível remover o exercício no Firebase. Verifique sua conexão.'
@@ -1096,7 +1207,7 @@ export default function App() {
       muscleOverrides
     );
     if (res.addedExercises.length > 0) {
-      setExercises((prev) => [...res.addedExercises, ...prev]);
+      setExercises((prev) => dedupeExercisesList([...res.addedExercises, ...prev]));
     }
     if (!res.syncedToCloud && res.addedExercises.length > 0) {
       setSyncWarning(
@@ -1117,8 +1228,22 @@ export default function App() {
     if (!isCreator || items.length === 0) {
       return { syncedToCloud: false };
     }
-    setExercises((prev) => [...items, ...prev]);
-    const res = await saveBulkLibraryExercises(GALLERY_GYM_CODE, items);
+    const existingKeys = new Set(
+      exercisesRef.current.map(
+        (ex) => `${ex.muscle}::${normalizeExerciseNameKey(ex.name)}`
+      )
+    );
+    const uniqueItems = items.filter((ex) => {
+      const key = `${ex.muscle}::${normalizeExerciseNameKey(ex.name)}`;
+      if (existingKeys.has(key)) return false;
+      existingKeys.add(key);
+      return true;
+    });
+    if (uniqueItems.length === 0) {
+      return { syncedToCloud: true };
+    }
+    setExercises((prev) => dedupeExercisesList([...uniqueItems, ...prev]));
+    const res = await saveBulkLibraryExercises(GALLERY_GYM_CODE, uniqueItems);
     if (!res.syncedToCloud) {
       setSyncWarning(
         'Não foi possível sincronizar todos os exercícios com o Firebase. Verifique sua conexão.'
@@ -1594,31 +1719,67 @@ export default function App() {
             </div>
           )}
 
-          {/* Exercise Cards List */}
-          {filteredExercises.length > 0 ? (
-            <div className="space-y-3">
-              {filteredExercises.map((exercise) => (
-                <ExerciseCard
-                  key={exercise.id}
-                  exercise={exercise}
-                  isProfessor={Boolean(isProfessor)}
-                  showAssignedDays={false}
-                  onSelectExercise={(ex) => {
-                    setDetailsFromGallery(false);
-                    setDetailsExercise(ex);
-                  }}
-                  onToggleComplete={handleToggleComplete}
-                  onUpdateWeight={handleUpdateWeight}
-                  onUpdateDuration={handleUpdateDuration}
-                  onUpdateMuscle={isProfessor ? handleUpdateMuscle : undefined}
-                  onTriggerImageUpload={handleTriggerImageUpload}
-                  onUploadImageFile={
-                    isCreator ? (id, file) => void handleUploadImageFile(id, file) : undefined
-                  }
-                  onEdit={handleOpenEditModal}
-                  onDelete={handleDeleteExercise}
-                />
-              ))}
+          {/* Grouped Collapsible Exercise Sections (Anatomical Order) */}
+          {groupedExercises.length > 0 ? (
+            <div className="space-y-3.5">
+              {groupedExercises.length > 1 && !forceExpandAllSections && (
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-xs text-zinc-400">
+                    Organizado por grupo muscular ({groupedExercises.length}{' '}
+                    {groupedExercises.length === 1 ? 'bloco' : 'blocos'})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleToggleAllSections}
+                    className="text-xs font-semibold text-orange-400 hover:text-orange-300 cursor-pointer"
+                  >
+                    {areAllSectionsCollapsed ? 'Expandir todos' : 'Recolher todos'}
+                  </button>
+                </div>
+              )}
+
+              {groupedExercises.map((section) => {
+                const isSectionOpen =
+                  forceExpandAllSections || !collapsedGroups[section.muscle];
+                return (
+                  <MuscleGroupSection
+                    key={section.muscle}
+                    muscle={section.muscle}
+                    totalCount={section.totalCount}
+                    completedCount={section.completedCount}
+                    mode={isProfessor ? 'professor' : 'student'}
+                    isOpen={isSectionOpen}
+                    onToggle={() => toggleGroupCollapse(section.muscle)}
+                  >
+                    <div className="space-y-3">
+                      {section.exercises.map((exercise) => (
+                        <ExerciseCard
+                          key={exercise.id}
+                          exercise={exercise}
+                          isProfessor={Boolean(isProfessor)}
+                          showAssignedDays={false}
+                          onSelectExercise={(ex) => {
+                            setDetailsFromGallery(false);
+                            setDetailsExercise(ex);
+                          }}
+                          onToggleComplete={handleToggleComplete}
+                          onUpdateWeight={handleUpdateWeight}
+                          onUpdateDuration={handleUpdateDuration}
+                          onUpdateMuscle={isProfessor ? handleUpdateMuscle : undefined}
+                          onTriggerImageUpload={handleTriggerImageUpload}
+                          onUploadImageFile={
+                            isCreator
+                              ? (id, file) => void handleUploadImageFile(id, file)
+                              : undefined
+                          }
+                          onEdit={handleOpenEditModal}
+                          onDelete={handleDeleteExercise}
+                        />
+                      ))}
+                    </div>
+                  </MuscleGroupSection>
+                );
+              })}
             </div>
           ) : (
             <div className="bg-[#14161a] border border-zinc-800 rounded-2xl p-8 text-center">

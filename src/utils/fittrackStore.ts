@@ -29,8 +29,12 @@ import {
   getLocalDateKey,
   normalizeAcademyCode,
   normalizeCpf,
-  sortExercisesAlphabetically,
 } from '../types/workout';
+import {
+  resolveExerciseMuscle,
+  sortExercisesAnatomically,
+  withAutoDetectedMuscle,
+} from './muscleOrganization';
 import {
   deleteCachedSystemTrackBlob,
   getCachedSystemTrackBlob,
@@ -405,12 +409,88 @@ export function subscribeStudentsByGym(
 
 /* ==================== fittrack_library (Biblioteca de Exercícios) ==================== */
 
+const knownLibraryDocIdsByKey = new Map<string, Set<string>>();
+
 function getLibraryDocId(gymCode: string, exerciseId: string): string {
   return `${normalizeAcademyCode(gymCode)}_${exerciseId}`;
 }
 
+function getLibrarySeedMarkerDocId(gymCode: string): string {
+  return `${normalizeAcademyCode(gymCode)}__SEEDED`;
+}
+
+function normalizeExerciseNameOnly(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function normalizeGalleryMatchKey(ex: Pick<Exercise, 'name' | 'muscle'>): string {
+  return `${ex.muscle}::${normalizeExerciseNameOnly(ex.name)}`;
+}
+
+function trackLibraryDocId(cleanCode: string, exerciseId: string, docId: string): void {
+  const key = `${cleanCode}::${exerciseId}`;
+  const set = knownLibraryDocIdsByKey.get(key) ?? new Set<string>();
+  set.add(docId);
+  knownLibraryDocIdsByKey.set(key, set);
+}
+
+function collectDedupedSnapshotExercises(
+  cleanCode: string,
+  entries: Array<{ docId: string; data: Exercise }>
+): Exercise[] {
+  const byId = new Map<string, Exercise>();
+  const byMatchKey = new Map<string, Exercise>();
+
+  for (const { docId, data: rawData } of entries) {
+    if (!rawData || !rawData.id) continue;
+    const data = withAutoDetectedMuscle(rawData);
+    trackLibraryDocId(cleanCode, data.id, docId);
+
+    const existingById = byId.get(data.id);
+    if (existingById) {
+      // Keep canonical doc ID version or newest updatedAt
+      const isCanonical = docId === getLibraryDocId(cleanCode, data.id);
+      const isNewer = (data.updatedAt ?? '') > (existingById.updatedAt ?? '');
+      if (isCanonical || isNewer) {
+        byId.set(data.id, data);
+      }
+      continue;
+    }
+
+    const matchKey = normalizeGalleryMatchKey(data);
+    const existingByKey = byMatchKey.get(matchKey);
+    if (existingByKey) {
+      // Associate duplicate doc ID with the surviving exercise ID so trash deletes both
+      trackLibraryDocId(cleanCode, existingByKey.id, docId);
+      const existingHasImage = Boolean(existingByKey.imageUrl);
+      const nextHasImage = Boolean(data.imageUrl);
+      const isNewer = (data.updatedAt ?? '') > (existingByKey.updatedAt ?? '');
+      if ((!existingHasImage && nextHasImage) || (existingHasImage === nextHasImage && isNewer)) {
+        trackLibraryDocId(cleanCode, data.id, getLibraryDocId(cleanCode, existingByKey.id));
+        const prevDocIds = knownLibraryDocIdsByKey.get(`${cleanCode}::${existingByKey.id}`);
+        if (prevDocIds) {
+          prevDocIds.forEach((d) => trackLibraryDocId(cleanCode, data.id, d));
+        }
+        byId.delete(existingByKey.id);
+        byId.set(data.id, data);
+        byMatchKey.set(matchKey, data);
+      }
+      continue;
+    }
+
+    byId.set(data.id, data);
+    byMatchKey.set(matchKey, data);
+  }
+
+  return sortLibraryExercises(Array.from(byId.values()));
+}
+
 function sortLibraryExercises(list: Exercise[]): Exercise[] {
-  return sortExercisesAlphabetically(list);
+  return sortExercisesAnatomically(list.map(withAutoDetectedMuscle));
 }
 
 export async function saveLibraryExercise(
@@ -431,6 +511,7 @@ export async function saveLibraryExercise(
 
   try {
     await setDoc(doc(db, 'fittrack_library', docId), payload);
+    trackLibraryDocId(cleanCode, exercise.id, docId);
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(
@@ -444,22 +525,75 @@ export async function saveLibraryExercise(
 
 export async function deleteLibraryExercise(
   rawGymCode: string,
-  exerciseId: string
+  exerciseId: string,
+  exerciseMeta?: Pick<Exercise, 'name' | 'muscle'>
 ): Promise<{ syncedToCloud: boolean }> {
   const cleanCode = normalizeAcademyCode(rawGymCode);
   if (!cleanCode || !exerciseId || isBrowserOffline()) {
     return { syncedToCloud: false };
   }
 
-  const docId = getLibraryDocId(cleanCode, exerciseId);
+  const canonicalDocId = getLibraryDocId(cleanCode, exerciseId);
+  const refsToDelete = new Map<string, ReturnType<typeof doc>>();
+  refsToDelete.set(canonicalDocId, doc(db, 'fittrack_library', canonicalDocId));
+  refsToDelete.set(exerciseId, doc(db, 'fittrack_library', exerciseId));
+
+  const trackedIds = knownLibraryDocIdsByKey.get(`${cleanCode}::${exerciseId}`);
+  if (trackedIds) {
+    trackedIds.forEach((docId) => {
+      if (docId) {
+        refsToDelete.set(docId, doc(db, 'fittrack_library', docId));
+      }
+    });
+  }
+
   try {
-    await deleteDoc(doc(db, 'fittrack_library', docId));
+    // Also scan current gym docs in case a legacy/duplicate doc uses a non-standard Firestore doc ID
+    const gymSnap = await getDocs(
+      query(collection(db, 'fittrack_library'), where('gymCode', '==', cleanCode))
+    );
+    const targetNormName = exerciseMeta
+      ? normalizeExerciseNameOnly(exerciseMeta.name)
+      : '';
+
+    gymSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<Exercise>;
+      const sameId =
+        docSnap.id === canonicalDocId ||
+        docSnap.id === exerciseId ||
+        data.id === exerciseId;
+      const sameExercise = Boolean(
+        exerciseMeta &&
+          data.name &&
+          normalizeExerciseNameOnly(data.name) === targetNormName &&
+          data.muscle === exerciseMeta.muscle
+      );
+      if (sameId || sameExercise) {
+        refsToDelete.set(docSnap.id, docSnap.ref);
+      }
+    });
+
+    await Promise.all(
+      Array.from(refsToDelete.values()).map((ref) => deleteDoc(ref))
+    );
+
+    knownLibraryDocIdsByKey.delete(`${cleanCode}::${exerciseId}`);
+
+    if (cleanCode !== GALLERY_GYM_CODE) {
+      await setDoc(doc(db, 'fittrack_library', getLibrarySeedMarkerDocId(cleanCode)), {
+        id: '__SEEDED__',
+        gymCode: `${cleanCode}::META`,
+        seeded: true,
+        updatedAt: new Date().toISOString(),
+      }).catch(() => undefined);
+    }
+
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(
       error,
       OperationType.DELETE,
-      `fittrack_library/${docId}`
+      `fittrack_library/${canonicalDocId}`
     );
     return { syncedToCloud: false };
   }
@@ -477,61 +611,99 @@ export function subscribeLibraryByGym(
   }
 
   let initialSeedChecked = false;
+  let cancelled = false;
   const q = query(
     collection(db, 'fittrack_library'),
     where('gymCode', '==', cleanCode)
   );
 
-  return onSnapshot(
+  const unsub = onSnapshot(
     q,
     (snap) => {
       if (snap.empty && !initialSeedChecked && !snap.metadata.fromCache) {
         initialSeedChecked = true;
         const shouldSeed = cleanCode !== GALLERY_GYM_CODE && defaults.length > 0;
-        if (shouldSeed && !isBrowserOffline()) {
-          const nowIso = new Date().toISOString();
-          const batch = writeBatch(db);
-          defaults.forEach((ex) => {
-            const docId = getLibraryDocId(cleanCode, ex.id);
-            batch.set(
-              doc(db, 'fittrack_library', docId),
-              sanitizeForFirestore({
-                ...ex,
-                gymCode: cleanCode,
-                updatedAt: nowIso,
-              })
-            );
-          });
-          void batch.commit().catch((error) => {
-            logFirestoreError(error, OperationType.WRITE, 'fittrack_library');
-          });
+        if (!shouldSeed) {
+          onUpdate([]);
+          return;
         }
-        onUpdate(
-          shouldSeed
-            ? sortLibraryExercises(
+
+        if (isBrowserOffline()) {
+          onUpdate(
+            sortLibraryExercises(
+              defaults.map((ex) => ({ ...ex, gymCode: cleanCode }))
+            )
+          );
+          return;
+        }
+
+        const markerRef = doc(
+          db,
+          'fittrack_library',
+          getLibrarySeedMarkerDocId(cleanCode)
+        );
+        void getDoc(markerRef)
+          .then((markerSnap) => {
+            if (cancelled) return;
+            if (markerSnap.exists()) {
+              onUpdate([]);
+              return;
+            }
+            const nowIso = new Date().toISOString();
+            const batch = writeBatch(db);
+            defaults.forEach((ex) => {
+              const docId = getLibraryDocId(cleanCode, ex.id);
+              batch.set(
+                doc(db, 'fittrack_library', docId),
+                sanitizeForFirestore({
+                  ...ex,
+                  gymCode: cleanCode,
+                  updatedAt: nowIso,
+                })
+              );
+            });
+            batch.set(markerRef, {
+              id: '__SEEDED__',
+              gymCode: `${cleanCode}::META`,
+              seeded: true,
+              updatedAt: nowIso,
+            });
+            void batch.commit().catch((error) => {
+              logFirestoreError(error, OperationType.WRITE, 'fittrack_library');
+            });
+            onUpdate(
+              sortLibraryExercises(
                 defaults.map((ex) => ({ ...ex, gymCode: cleanCode }))
               )
-            : []
-        );
+            );
+          })
+          .catch(() => {
+            if (!cancelled) onUpdate([]);
+          });
         return;
       }
 
       if (!snap.metadata.fromCache) {
         initialSeedChecked = true;
       }
-      const list: Exercise[] = [];
+      const entries: Array<{ docId: string; data: Exercise }> = [];
       snap.forEach((docSnap) => {
         const data = docSnap.data() as Exercise;
         if (data && data.id) {
-          list.push(data);
+          entries.push({ docId: docSnap.id, data });
         }
       });
-      onUpdate(sortLibraryExercises(list));
+      onUpdate(collectDedupedSnapshotExercises(cleanCode, entries));
     },
     (error) => {
       logFirestoreError(error, OperationType.LIST, 'fittrack_library');
     }
   );
+
+  return () => {
+    cancelled = true;
+    unsub();
+  };
 }
 
 export function subscribeGlobalGallery(
@@ -545,27 +717,19 @@ export function subscribeGlobalGallery(
   return onSnapshot(
     q,
     (snap) => {
-      const list: Exercise[] = [];
+      const entries: Array<{ docId: string; data: Exercise }> = [];
       snap.forEach((docSnap) => {
         const data = docSnap.data() as Exercise;
         if (data && data.id) {
-          list.push(data);
+          entries.push({ docId: docSnap.id, data });
         }
       });
-      onUpdate(sortLibraryExercises(list));
+      onUpdate(collectDedupedSnapshotExercises(GALLERY_GYM_CODE, entries));
     },
     (error) => {
       logFirestoreError(error, OperationType.LIST, 'fittrack_library');
     }
   );
-}
-
-function normalizeGalleryMatchKey(ex: Pick<Exercise, 'name' | 'muscle'>): string {
-  return `${ex.muscle}::${ex.name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLowerCase()}`;
 }
 
 export function buildImportedGalleryExercise(
@@ -609,6 +773,7 @@ export async function saveBulkLibraryExercises(
       const batch = writeBatch(db);
       chunk.forEach((ex) => {
         const docId = getLibraryDocId(cleanCode, ex.id);
+        trackLibraryDocId(cleanCode, ex.id, docId);
         batch.set(
           doc(db, 'fittrack_library', docId),
           sanitizeForFirestore({
@@ -640,11 +805,15 @@ export async function importGalleryExercisesToGym(
 
   const existingIds = new Set(existingExercises.map((ex) => ex.id));
   const existingKeys = new Set(existingExercises.map(normalizeGalleryMatchKey));
+  const existingNames = new Set(
+    existingExercises.map((ex) => normalizeExerciseNameOnly(ex.name))
+  );
   const nowIso = new Date().toISOString();
 
   const toAdd: Exercise[] = [];
   galleryExercises.forEach((galEx) => {
-    const chosenMuscle = muscleOverrides?.[galEx.id] ?? galEx.muscle;
+    const chosenMuscle =
+      muscleOverrides?.[galEx.id] ?? resolveExerciseMuscle(galEx);
     const targetId = `gal-${galEx.id}`;
     const overrideEx: Exercise =
       chosenMuscle !== galEx.muscle
@@ -662,11 +831,18 @@ export async function importGalleryExercisesToGym(
           }
         : galEx;
     const key = normalizeGalleryMatchKey(overrideEx);
-    if (existingIds.has(targetId) || existingKeys.has(key)) {
+    const normName = normalizeExerciseNameOnly(overrideEx.name);
+    if (
+      existingIds.has(galEx.id) ||
+      existingIds.has(targetId) ||
+      existingKeys.has(key) ||
+      existingNames.has(normName)
+    ) {
       return;
     }
     existingIds.add(targetId);
     existingKeys.add(key);
+    existingNames.add(normName);
     toAdd.push(buildImportedGalleryExercise(overrideEx, cleanCode, nowIso));
   });
 
@@ -699,7 +875,7 @@ export async function saveStudentWorkout(
     gymCode: cleanCode,
     academyCode: cleanCode,
     exercises: Array.isArray(record.exercises)
-      ? sortExercisesAlphabetically(record.exercises)
+      ? sortExercisesAnatomically(record.exercises.map(withAutoDetectedMuscle))
       : [],
   });
 
@@ -783,7 +959,7 @@ export async function fetchStudentWorkoutByCpf(
       return {
         ...data,
         exercises: Array.isArray(data.exercises)
-          ? sortExercisesAlphabetically(data.exercises)
+          ? sortExercisesAnatomically(data.exercises.map(withAutoDetectedMuscle))
           : [],
       };
     }
@@ -828,7 +1004,7 @@ export function subscribeStudentWorkout(
         onUpdate({
           ...data,
           exercises: Array.isArray(data.exercises)
-            ? sortExercisesAlphabetically(data.exercises)
+            ? sortExercisesAnatomically(data.exercises.map(withAutoDetectedMuscle))
             : [],
         });
       } else {

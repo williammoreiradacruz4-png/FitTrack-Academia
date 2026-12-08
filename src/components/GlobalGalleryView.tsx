@@ -15,14 +15,20 @@ import {
 import {
   Exercise,
   ExerciseMuscle,
-  FILTER_OPTIONS,
   FilterOption,
   MUSCLE_GROUPS,
   UNASSIGNED_MUSCLE,
   formatCardioMinutes,
   isTimeBasedExercise,
-  sortExercisesAlphabetically,
 } from '../types/workout';
+import {
+  ANATOMICAL_MUSCLE_ORDER,
+  groupExercisesAnatomically,
+  matchesMuscleFilter,
+  resolveExerciseMuscle,
+  withAutoDetectedMuscle,
+} from '../utils/muscleOrganization';
+import { MuscleGroupSection } from './MuscleGroupSection';
 
 interface GlobalGalleryViewProps {
   galleryExercises: Exercise[];
@@ -92,19 +98,46 @@ export function GlobalGalleryView({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterOption>('Todos');
   const [selectedMuscles, setSelectedMuscles] = useState<Record<string, ExerciseMuscle>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [isImportingAll, setIsImportingAll] = useState(false);
   const [importingId, setImportingId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState('');
 
-  const hasUnassignedInGallery = useMemo(
-    () => galleryExercises.some((ex) => ex.muscle === UNASSIGNED_MUSCLE),
+  const normalizedGallery = useMemo(
+    () => galleryExercises.map(withAutoDetectedMuscle),
     [galleryExercises]
   );
 
+  const hasUnassignedInGallery = useMemo(
+    () => normalizedGallery.some((ex) => ex.muscle === UNASSIGNED_MUSCLE),
+    [normalizedGallery]
+  );
+
   const filterTabs = useMemo<FilterOption[]>(() => {
-    if (!hasUnassignedInGallery) return FILTER_OPTIONS;
-    return ['Todos', UNASSIGNED_MUSCLE, ...MUSCLE_GROUPS];
-  }, [hasUnassignedInGallery]);
+    const present = new Set(normalizedGallery.map((ex) => ex.muscle));
+    const tabs: FilterOption[] = ['Todos'];
+    if (hasUnassignedInGallery) {
+      tabs.push(UNASSIGNED_MUSCLE);
+    }
+    const baseOrder: FilterOption[] = [
+      'Peito',
+      'Costas',
+      'Pernas',
+      'Ombros',
+      'Braços',
+      'Bíceps',
+      'Tríceps',
+      'Abdômen',
+      'Cardio',
+    ];
+    tabs.push(...baseOrder);
+    MUSCLE_GROUPS.forEach((g) => {
+      if (!ANATOMICAL_MUSCLE_ORDER.includes(g) && present.has(g) && !tabs.includes(g)) {
+        tabs.push(g);
+      }
+    });
+    return tabs;
+  }, [hasUnassignedInGallery, normalizedGallery]);
 
   const academyLookup = useMemo(() => {
     const byId = new Map<string, Exercise>();
@@ -119,7 +152,7 @@ export function GlobalGalleryView({
   }, [academyExercises]);
 
   const getChosenMuscle = (galEx: Exercise): ExerciseMuscle =>
-    selectedMuscles[galEx.id] ?? galEx.muscle;
+    selectedMuscles[galEx.id] ?? resolveExerciseMuscle(galEx);
 
   const findImportedMatch = (galEx: Exercise): Exercise | undefined => {
     const chosen = getChosenMuscle(galEx);
@@ -132,18 +165,31 @@ export function GlobalGalleryView({
 
   const filteredGallery = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
-    return sortExercisesAlphabetically(
-      galleryExercises.filter((ex) => {
-        const matchesFilter = activeFilter === 'Todos' || ex.muscle === activeFilter;
-        const matchesSearch =
-          !normalizedSearch ||
-          ex.name.toLowerCase().includes(normalizedSearch) ||
-          ex.muscle.toLowerCase().includes(normalizedSearch) ||
-          (ex.notes ?? '').toLowerCase().includes(normalizedSearch);
-        return matchesFilter && matchesSearch;
-      })
-    );
-  }, [galleryExercises, activeFilter, searchQuery]);
+    return normalizedGallery.filter((ex) => {
+      const matchesFilter = matchesMuscleFilter(ex.muscle, activeFilter);
+      const matchesSearch =
+        !normalizedSearch ||
+        ex.name.toLowerCase().includes(normalizedSearch) ||
+        ex.muscle.toLowerCase().includes(normalizedSearch) ||
+        (ex.notes ?? '').toLowerCase().includes(normalizedSearch);
+      return matchesFilter && matchesSearch;
+    });
+  }, [normalizedGallery, activeFilter, searchQuery]);
+
+  const groupedGallery = useMemo(
+    () => groupExercisesAnatomically(filteredGallery),
+    [filteredGallery]
+  );
+
+  const forceExpandAllSections =
+    activeFilter !== 'Todos' || searchQuery.trim().length > 0;
+
+  const toggleGroupCollapse = (muscle: ExerciseMuscle) => {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [muscle]: !prev[muscle],
+    }));
+  };
 
   const pendingToImport = useMemo(
     () => filteredGallery.filter((ex) => !findImportedMatch(ex)),
@@ -151,8 +197,8 @@ export function GlobalGalleryView({
   );
 
   const totalPendingInAll = useMemo(
-    () => galleryExercises.filter((ex) => !findImportedMatch(ex)).length,
-    [galleryExercises, academyLookup, selectedMuscles]
+    () => normalizedGallery.filter((ex) => !findImportedMatch(ex)).length,
+    [normalizedGallery, academyLookup, selectedMuscles]
   );
 
   const handleImportSingle = async (exercise: Exercise) => {
@@ -341,168 +387,200 @@ export function GlobalGalleryView({
         </div>
       </div>
 
-      {/* Gallery Grid */}
-      {filteredGallery.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {filteredGallery.map((exercise) => {
-            const importedMatch = findImportedMatch(exercise);
-            const chosenMuscle = getChosenMuscle(exercise);
-            const isCardio = chosenMuscle === 'Cardio';
-            const isTimeBased = isTimeBasedExercise(chosenMuscle, exercise.name);
-            const hasWritten = Boolean(
-              exercise.executionInstructions?.trim() || exercise.notes?.trim()
-            );
-            const hasVideo = Boolean(exercise.videoUrl?.trim());
-            const metricText = isCardio
-              ? `${formatCardioMinutes(exercise.durationSeconds)} min`
-              : isTimeBased
-                ? `${exercise.durationSeconds ?? exercise.weight} seg`
-                : exercise.weight > 0
-                  ? `${exercise.weight} kg`
-                  : null;
+      {/* Gallery Grouped Collapsible Sections */}
+      {groupedGallery.length > 0 ? (
+        <div className="space-y-4">
+          {groupedGallery.map((section) => {
+            const isSectionOpen =
+              forceExpandAllSections || !collapsedGroups[section.muscle];
+            const importedInSection = section.exercises.filter((ex) =>
+              Boolean(findImportedMatch(ex))
+            ).length;
 
             return (
-              <article
-                key={exercise.id}
-                className="bg-[#14161a] border border-zinc-800 hover:border-zinc-700 rounded-2xl p-4 space-y-3 transition-colors"
+              <MuscleGroupSection
+                key={section.muscle}
+                muscle={section.muscle}
+                totalCount={section.totalCount}
+                importedCount={importedInSection}
+                mode="gallery"
+                isOpen={isSectionOpen}
+                onToggle={() => toggleGroupCollapse(section.muscle)}
               >
-                <div className="flex items-start gap-3.5">
-                  <button
-                    type="button"
-                    onClick={() => onSelectExercise(exercise)}
-                    className="w-20 h-20 rounded-xl bg-[#0b0c0e] border border-zinc-800 overflow-hidden shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
-                    aria-label={`Ver detalhes de ${exercise.name}`}
-                  >
-                    <GalleryThumb exercise={exercise} />
-                  </button>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {section.exercises.map((exercise) => {
+                    const importedMatch = findImportedMatch(exercise);
+                    const chosenMuscle = getChosenMuscle(exercise);
+                    const isCardio = chosenMuscle === 'Cardio';
+                    const isTimeBased = isTimeBasedExercise(chosenMuscle, exercise.name);
+                    const hasWritten = Boolean(
+                      exercise.executionInstructions?.trim() || exercise.notes?.trim()
+                    );
+                    const hasVideo = Boolean(exercise.videoUrl?.trim());
+                    const metricText = isCardio
+                      ? `${formatCardioMinutes(exercise.durationSeconds)} min`
+                      : isTimeBased
+                        ? `${exercise.durationSeconds ?? exercise.weight} seg`
+                        : exercise.weight > 0
+                          ? `${exercise.weight} kg`
+                          : null;
 
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
-                      <span
-                        className={`font-semibold ${
-                          exercise.muscle === UNASSIGNED_MUSCLE
-                            ? 'text-amber-300'
-                            : 'text-orange-400'
-                        }`}
+                    return (
+                      <article
+                        key={exercise.id}
+                        className="bg-[#14161a] border border-zinc-800 hover:border-zinc-700 rounded-2xl p-4 space-y-3 transition-colors"
                       >
-                        {exercise.muscle === UNASSIGNED_MUSCLE
-                          ? 'Sem grupo · organizar na biblioteca'
-                          : exercise.muscle}
-                      </span>
-                      {!isCardio && exercise.setsReps.trim().length > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums text-zinc-200">
-                            {exercise.setsReps}
-                          </span>
-                        </>
-                      )}
-                      {metricText && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums text-zinc-300">
-                            {metricText}
-                          </span>
-                        </>
-                      )}
-                    </div>
+                        <div className="flex items-start gap-3.5">
+                          <button
+                            type="button"
+                            onClick={() => onSelectExercise(exercise)}
+                            className="w-20 h-20 rounded-xl bg-[#0b0c0e] border border-zinc-800 overflow-hidden shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+                            aria-label={`Ver detalhes de ${exercise.name}`}
+                          >
+                            <GalleryThumb exercise={exercise} />
+                          </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onSelectExercise(exercise)}
-                      className="block text-left font-semibold text-sm sm:text-base text-zinc-100 hover:text-orange-400 transition-colors truncate max-w-full mt-0.5 cursor-pointer"
-                    >
-                      {exercise.name}
-                    </button>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
+                              <span
+                                className={`font-semibold ${
+                                  exercise.muscle === UNASSIGNED_MUSCLE
+                                    ? 'text-amber-300'
+                                    : 'text-orange-400'
+                                }`}
+                              >
+                                {exercise.muscle === UNASSIGNED_MUSCLE
+                                  ? 'Sem grupo · organizar na biblioteca'
+                                  : exercise.muscle}
+                              </span>
+                              {!isCardio && exercise.setsReps.trim().length > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-zinc-200">
+                                    {exercise.setsReps}
+                                  </span>
+                                </>
+                              )}
+                              {metricText && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-zinc-300">
+                                    {metricText}
+                                  </span>
+                                </>
+                              )}
+                            </div>
 
-                    {(exercise.executionInstructions?.trim() || exercise.notes?.trim()) && (
-                      <p className="text-xs text-zinc-400 line-clamp-2 mt-1 leading-relaxed">
-                        {exercise.executionInstructions?.trim() || exercise.notes?.trim()}
-                      </p>
-                    )}
+                            <button
+                              type="button"
+                              onClick={() => onSelectExercise(exercise)}
+                              className="block text-left font-semibold text-sm sm:text-base text-zinc-100 hover:text-orange-400 transition-colors truncate max-w-full mt-0.5 cursor-pointer"
+                            >
+                              {exercise.name}
+                            </button>
 
-                    <div className="flex flex-wrap items-center gap-2.5 mt-1.5 text-[11px] text-zinc-400">
-                      {hasWritten && (
-                        <span className="inline-flex items-center gap-1 text-zinc-300">
-                          <FileText className="w-3 h-3 text-orange-400" aria-hidden="true" />
-                          <span>Detalhamento</span>
-                        </span>
-                      )}
-                      {hasVideo && (
-                        <span className="inline-flex items-center gap-1 text-zinc-300">
-                          <PlayCircle className="w-3 h-3 text-purple-400" aria-hidden="true" />
-                          <span>Vídeo</span>
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onSelectExercise(exercise)}
-                        className="text-zinc-400 hover:text-orange-300 underline underline-offset-2 cursor-pointer"
-                      >
-                        Ver ficha completa
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                            {(exercise.executionInstructions?.trim() ||
+                              exercise.notes?.trim()) && (
+                              <p className="text-xs text-zinc-400 line-clamp-2 mt-1 leading-relaxed">
+                                {exercise.executionInstructions?.trim() ||
+                                  exercise.notes?.trim()}
+                              </p>
+                            )}
 
-                {/* Professor Organization Bar: Assign Muscle Group + Import */}
-                <div className="pt-2.5 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2.5">
-                  {importedMatch ? (
-                    <>
-                      <span className="text-xs text-zinc-400">
-                        Organizado em{' '}
-                        <strong className="text-emerald-300">
-                          {importedMatch.muscle}
-                        </strong>
-                      </span>
-                      <span className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-xs font-semibold text-emerald-300 inline-flex items-center gap-1.5 whitespace-nowrap">
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Na academia</span>
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <label className="flex items-center gap-2 text-xs text-zinc-400 min-w-0">
-                        <span className="whitespace-nowrap">Grupo:</span>
-                        <select
-                          value={chosenMuscle}
-                          onChange={(e) =>
-                            setSelectedMuscles((prev) => ({
-                              ...prev,
-                              [exercise.id]: e.target.value as ExerciseMuscle,
-                            }))
-                          }
-                          aria-label={`Escolher grupo muscular para ${exercise.name}`}
-                          className="min-h-[38px] px-2.5 py-1 rounded-xl bg-[#0b0c0e] border border-zinc-700 text-xs font-medium text-zinc-100 focus:outline-none focus:border-orange-500 cursor-pointer"
-                        >
-                          {exercise.muscle === UNASSIGNED_MUSCLE && (
-                            <option value={UNASSIGNED_MUSCLE}>
-                              Organizar na biblioteca (Sem grupo)
-                            </option>
+                            <div className="flex flex-wrap items-center gap-2.5 mt-1.5 text-[11px] text-zinc-400">
+                              {hasWritten && (
+                                <span className="inline-flex items-center gap-1 text-zinc-300">
+                                  <FileText
+                                    className="w-3 h-3 text-orange-400"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Detalhamento</span>
+                                </span>
+                              )}
+                              {hasVideo && (
+                                <span className="inline-flex items-center gap-1 text-zinc-300">
+                                  <PlayCircle
+                                    className="w-3 h-3 text-purple-400"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Vídeo</span>
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onSelectExercise(exercise)}
+                                className="text-zinc-400 hover:text-orange-300 underline underline-offset-2 cursor-pointer"
+                              >
+                                Ver ficha completa
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Professor Organization Bar: Assign Muscle Group + Import */}
+                        <div className="pt-2.5 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2.5">
+                          {importedMatch ? (
+                            <>
+                              <span className="text-xs text-zinc-400">
+                                Organizado em{' '}
+                                <strong className="text-emerald-300">
+                                  {importedMatch.muscle}
+                                </strong>
+                              </span>
+                              <span className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-xs font-semibold text-emerald-300 inline-flex items-center gap-1.5 whitespace-nowrap">
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Na academia</span>
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <label className="flex items-center gap-2 text-xs text-zinc-400 min-w-0">
+                                <span className="whitespace-nowrap">Grupo:</span>
+                                <select
+                                  value={chosenMuscle}
+                                  onChange={(e) =>
+                                    setSelectedMuscles((prev) => ({
+                                      ...prev,
+                                      [exercise.id]: e.target.value as ExerciseMuscle,
+                                    }))
+                                  }
+                                  aria-label={`Escolher grupo muscular para ${exercise.name}`}
+                                  className="min-h-[38px] px-2.5 py-1 rounded-xl bg-[#0b0c0e] border border-zinc-700 text-xs font-medium text-zinc-100 focus:outline-none focus:border-orange-500 cursor-pointer"
+                                >
+                                  {exercise.muscle === UNASSIGNED_MUSCLE && (
+                                    <option value={UNASSIGNED_MUSCLE}>
+                                      Organizar na biblioteca (Sem grupo)
+                                    </option>
+                                  )}
+                                  {MUSCLE_GROUPS.map((group) => (
+                                    <option key={group} value={group}>
+                                      {group}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <button
+                                type="button"
+                                disabled={importingId === exercise.id || isImportingAll}
+                                onClick={() => void handleImportSingle(exercise)}
+                                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-orange-500/15 border border-orange-500/50 hover:bg-orange-500 hover:text-zinc-950 text-xs font-bold text-orange-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                <span>
+                                  {importingId === exercise.id
+                                    ? 'Adicionando...'
+                                    : 'Adicionar'}
+                                </span>
+                              </button>
+                            </>
                           )}
-                          {MUSCLE_GROUPS.map((group) => (
-                            <option key={group} value={group}>
-                              {group}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-
-                      <button
-                        type="button"
-                        disabled={importingId === exercise.id || isImportingAll}
-                        onClick={() => void handleImportSingle(exercise)}
-                        className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-orange-500/15 border border-orange-500/50 hover:bg-orange-500 hover:text-zinc-950 text-xs font-bold text-orange-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>
-                          {importingId === exercise.id ? 'Adicionando...' : 'Adicionar'}
-                        </span>
-                      </button>
-                    </>
-                  )}
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
-              </article>
+              </MuscleGroupSection>
             );
           })}
         </div>

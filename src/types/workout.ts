@@ -16,7 +16,7 @@ export const UNASSIGNED_MUSCLE = 'Sem grupo' as const;
 
 export type ExerciseMuscle = MuscleGroup | typeof UNASSIGNED_MUSCLE;
 
-export type FilterOption = 'Todos' | ExerciseMuscle;
+export type FilterOption = 'Todos' | 'Braços' | ExerciseMuscle;
 
 export type DayOfWeek = 'seg' | 'ter' | 'qua' | 'qui' | 'sex' | 'sab' | 'dom';
 

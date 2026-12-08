@@ -16,11 +16,13 @@ import {
   UNASSIGNED_MUSCLE,
 } from '../types/workout';
 import { compressImageFile } from '../utils/imageCompression';
+import { detectMuscleGroup } from '../utils/muscleOrganization';
 
 interface BulkDraftItem {
   tempId: string;
   name: string;
   muscle: ExerciseMuscle;
+  manualMuscle?: boolean;
   setsReps: string;
   weight: string;
   durationMinutes: string;
@@ -90,16 +92,37 @@ export function BulkGalleryUploadModal({
     setErrorMsg('');
     try {
       const baseTime = Date.now();
+      const existingDraftNames = new Set(
+        drafts.map((d) =>
+          d.name
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim()
+            .toLowerCase()
+        )
+      );
       const loaded: BulkDraftItem[] = [];
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
+        const derivedName = deriveExerciseNameFromFilename(file.name);
+        const normName = derivedName
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .trim()
+          .toLowerCase();
+        if (existingDraftNames.has(normName)) {
+          continue;
+        }
         try {
           const compressed = await compressImageFile(file);
+          existingDraftNames.add(normName);
+          const detectedMuscle = detectMuscleGroup(derivedName);
           loaded.push({
-            tempId: `draft-${baseTime}-${i}`,
-            name: deriveExerciseNameFromFilename(file.name),
-            muscle: UNASSIGNED_MUSCLE,
-            setsReps: '4 × 10–12',
+            tempId: `draft-${baseTime}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            name: derivedName,
+            muscle: detectedMuscle ?? UNASSIGNED_MUSCLE,
+            manualMuscle: false,
+            setsReps: detectedMuscle === 'Cardio' ? '' : '4 × 10–12',
             weight: '0',
             durationMinutes: '20',
             executionInstructions: '',
@@ -113,7 +136,11 @@ export function BulkGalleryUploadModal({
       }
 
       if (loaded.length === 0) {
-        setErrorMsg('Não foi possível processar as imagens selecionadas.');
+        setErrorMsg(
+          files.length > 0 && existingDraftNames.size > 0
+            ? 'As imagens selecionadas já estão na lista de envio.'
+            : 'Não foi possível processar as imagens selecionadas.'
+        );
       } else {
         setDrafts((prev) => [...prev, ...loaded]);
       }
@@ -151,7 +178,7 @@ export function BulkGalleryUploadModal({
         const parsedWeight = parseFloat(d.weight);
         const parsedMinutes = parseFloat(d.durationMinutes);
         return {
-          id: `ex-${now + idx}`,
+          id: `ex-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
           name: d.name.trim(),
           muscle: d.muscle,
           setsReps: isCardio ? '' : d.setsReps.trim() || '4 × 10–12',
@@ -345,9 +372,25 @@ export function BulkGalleryUploadModal({
                             type="text"
                             required
                             value={item.name}
-                            onChange={(e) =>
-                              updateDraft(item.tempId, { name: e.target.value })
-                            }
+                            onChange={(e) => {
+                              const nextName = e.target.value;
+                              const detected = !item.manualMuscle
+                                ? detectMuscleGroup(nextName)
+                                : null;
+                              const nextMuscle = detected ?? item.muscle;
+                              updateDraft(item.tempId, {
+                                name: nextName,
+                                ...(detected
+                                  ? {
+                                      muscle: nextMuscle,
+                                      setsReps:
+                                        nextMuscle === 'Cardio'
+                                          ? ''
+                                          : item.setsReps || '4 × 10–12',
+                                    }
+                                  : {}),
+                              });
+                            }}
                             placeholder="Nome do exercício"
                             className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[#14161a] border border-zinc-700 text-xs sm:text-sm text-zinc-100 focus:outline-none focus:border-orange-500"
                           />
@@ -355,7 +398,7 @@ export function BulkGalleryUploadModal({
 
                         <div className="sm:col-span-4">
                           <label className="block text-[11px] font-medium text-zinc-400 mb-1">
-                            Grupo (opcional)
+                            Grupo (auto-detectado)
                           </label>
                           <select
                             value={item.muscle}
@@ -363,6 +406,7 @@ export function BulkGalleryUploadModal({
                               const nextMuscle = e.target.value as ExerciseMuscle;
                               updateDraft(item.tempId, {
                                 muscle: nextMuscle,
+                                manualMuscle: nextMuscle !== UNASSIGNED_MUSCLE,
                                 setsReps:
                                   nextMuscle === 'Cardio'
                                     ? ''

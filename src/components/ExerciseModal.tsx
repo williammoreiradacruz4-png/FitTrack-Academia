@@ -17,6 +17,7 @@ import {
   readVideoDurationSeconds,
   saveVideoBlob,
 } from '../utils/videoStorage';
+import { detectMuscleGroup } from '../utils/muscleOrganization';
 import { GalleryImagePickerModal } from './GalleryImagePickerModal';
 
 interface ExerciseModalProps {
@@ -67,23 +68,56 @@ export function ExerciseModal({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [savedFeedback, setSavedFeedback] = useState('');
+  const [manualMuscleOverride, setManualMuscleOverride] = useState(false);
+  const [autoDetectedLabel, setAutoDetectedLabel] = useState<string | null>(null);
 
   const videoInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const savingLockRef = useRef(false);
+
+  const applyMuscleTransition = (
+    currentMuscle: ExerciseMuscle,
+    nextMuscle: ExerciseMuscle
+  ) => {
+    const wasCardio = currentMuscle === 'Cardio';
+    setMuscle(nextMuscle);
+    if (nextMuscle === 'Cardio') {
+      setSetsReps('');
+      if (!wasCardio) {
+        setDurationSeconds('20');
+      }
+    } else {
+      if (wasCardio) {
+        setDurationSeconds('45');
+      }
+      if (!setsReps.trim() || wasCardio) {
+        setSetsReps(nextMuscle === 'Abdômen' ? '4 séries' : '4 × 10–12');
+      }
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
     if (editingExercise) {
+      const detectedIfUnassigned =
+        editingExercise.muscle === UNASSIGNED_MUSCLE
+          ? detectMuscleGroup(editingExercise.name)
+          : null;
+      const effectiveMuscle: ExerciseMuscle =
+        detectedIfUnassigned ?? editingExercise.muscle;
+
       setName(editingExercise.name);
-      setMuscle(editingExercise.muscle);
-      setSetsReps(editingExercise.muscle === 'Cardio' ? '' : editingExercise.setsReps);
+      setMuscle(effectiveMuscle);
+      setManualMuscleOverride(editingExercise.muscle !== UNASSIGNED_MUSCLE);
+      setAutoDetectedLabel(detectedIfUnassigned);
+      setSetsReps(effectiveMuscle === 'Cardio' ? '' : editingExercise.setsReps);
       setWeight(String(editingExercise.weight));
       setDurationSeconds(
-        editingExercise.muscle === 'Cardio'
+        effectiveMuscle === 'Cardio'
           ? String(formatCardioMinutes(editingExercise.durationSeconds))
           : String(
               editingExercise.durationSeconds ??
-                (editingExercise.muscle === 'Abdômen' && editingExercise.weight > 0
+                (effectiveMuscle === 'Abdômen' && editingExercise.weight > 0
                   ? editingExercise.weight
                   : 45)
             )
@@ -102,6 +136,8 @@ export function ExerciseModal({
         defaultMuscle ?? (isCreator ? UNASSIGNED_MUSCLE : 'Peito');
       setName('');
       setMuscle(initialMuscle);
+      setManualMuscleOverride(Boolean(defaultMuscle));
+      setAutoDetectedLabel(null);
       setSetsReps(
         initialMuscle === 'Cardio'
           ? ''
@@ -223,16 +259,20 @@ export function ExerciseModal({
     setImageUrl(undefined);
     setSelectedDays(defaultDay ? [defaultDay] : []);
     setIsConjugated(false);
+    setManualMuscleOverride(false);
+    setAutoDetectedLabel(null);
     window.setTimeout(() => nameInputRef.current?.focus(), 50);
   };
 
   const saveExerciseForm = async (keepOpenAfterSave: boolean) => {
+    if (savingLockRef.current) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
       setErrorMsg('Informe o nome do exercício.');
       return;
     }
 
+    savingLockRef.current = true;
     setIsSaving(true);
     setErrorMsg('');
     setSavedFeedback('');
@@ -306,6 +346,7 @@ export function ExerciseModal({
     } catch {
       setErrorMsg('Não foi possível salvar o vídeo localmente. Tente usar um link ou arquivo menor.');
     } finally {
+      savingLockRef.current = false;
       setIsSaving(false);
     }
   };
@@ -532,7 +573,19 @@ export function ExerciseModal({
                   : 'Ex: Supino Inclinado com Halteres'
               }
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                const nextName = e.target.value;
+                setName(nextName);
+                const detected = detectMuscleGroup(nextName);
+                if (detected && (!manualMuscleOverride || muscle === UNASSIGNED_MUSCLE)) {
+                  if (detected !== muscle) {
+                    applyMuscleTransition(muscle, detected);
+                  }
+                  setAutoDetectedLabel(detected);
+                } else if (!detected && !manualMuscleOverride) {
+                  setAutoDetectedLabel(null);
+                }
+              }}
               className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#0b0c0e] border border-zinc-700 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-orange-500"
             />
           </div>
@@ -541,27 +594,20 @@ export function ExerciseModal({
             <div>
               <label htmlFor="ex-muscle" className="block text-xs font-medium text-zinc-300 mb-1.5">
                 {isCreator ? 'Grupo muscular (opcional)' : 'Grupo muscular'}
+                {autoDetectedLabel === muscle && (
+                  <span className="ml-1.5 text-[11px] font-semibold text-orange-400">
+                    · Auto
+                  </span>
+                )}
               </label>
               <select
                 id="ex-muscle"
                 value={muscle}
                 onChange={(e) => {
                   const nextMuscle = e.target.value as ExerciseMuscle;
-                  const wasCardio = muscle === 'Cardio';
-                  setMuscle(nextMuscle);
-                  if (nextMuscle === 'Cardio') {
-                    setSetsReps('');
-                    if (!wasCardio) {
-                      setDurationSeconds('20');
-                    }
-                  } else {
-                    if (wasCardio) {
-                      setDurationSeconds('45');
-                    }
-                    if (!setsReps.trim()) {
-                      setSetsReps(nextMuscle === 'Abdômen' ? '4 séries' : '4 × 10–12');
-                    }
-                  }
+                  setManualMuscleOverride(nextMuscle !== UNASSIGNED_MUSCLE);
+                  setAutoDetectedLabel(null);
+                  applyMuscleTransition(muscle, nextMuscle);
                 }}
                 className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#0b0c0e] border border-zinc-700 text-sm text-zinc-100 focus:outline-none focus:border-orange-500"
               >
@@ -844,6 +890,14 @@ export function ExerciseModal({
             }
             if (!editingExercise && !name.trim()) {
               setName(selected.name);
+              const detected =
+                selected.muscle !== UNASSIGNED_MUSCLE
+                  ? selected.muscle
+                  : detectMuscleGroup(selected.name);
+              if (detected && !manualMuscleOverride) {
+                applyMuscleTransition(muscle, detected);
+                setAutoDetectedLabel(detected);
+              }
             }
             setErrorMsg('');
           }}
