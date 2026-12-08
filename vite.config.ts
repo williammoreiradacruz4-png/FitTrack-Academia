@@ -1,12 +1,48 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+function viteDisableHmrGuardPlugin(disableHmr: boolean): Plugin {
+  return {
+    name: 'vite-disable-hmr-guard',
+    apply: 'serve',
+    enforce: 'post',
+    transform(code, id) {
+      const cleanId = id.split('?')[0].replace(/\\/g, '/');
+      if (
+        !cleanId.endsWith('/vite/dist/client/client.mjs') &&
+        !cleanId.endsWith('/vite/dist/client/bundledDevClient.mjs')
+      ) {
+        return;
+      }
+
+      let patched = code.replace(
+        'ws.send(JSON.stringify(data));',
+        'if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));',
+      );
+
+      if (disableHmr) {
+        patched = patched.replace(
+          'async connect({ onMessage, onDisconnection }) {',
+          'async connect({ onMessage, onDisconnection }) {\n\t\t\treturn;',
+        );
+      }
+
+      if (patched !== code) {
+        return {code: patched, map: null};
+      }
+    },
+  };
+}
+
 export default defineConfig(() => {
+  const disableHmr = process.env.DISABLE_HMR === 'true';
+
   return {
     plugins: [
+      viteDisableHmrGuardPlugin(disableHmr),
       react(),
       tailwindcss(),
       VitePWA({

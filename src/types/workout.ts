@@ -7,8 +7,10 @@ export type MuscleGroup =
   | 'Glúteo'
   | 'Panturrilha'
   | 'Ombros'
+  | 'Trapézio'
   | 'Bíceps'
   | 'Tríceps'
+  | 'Antebraço'
   | 'Abdômen'
   | 'Cardio';
 
@@ -74,8 +76,10 @@ export const MUSCLE_GROUPS: MuscleGroup[] = [
   'Glúteo',
   'Panturrilha',
   'Ombros',
+  'Trapézio',
   'Bíceps',
   'Tríceps',
+  'Antebraço',
   'Abdômen',
   'Cardio',
 ];

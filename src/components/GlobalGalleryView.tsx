@@ -124,9 +124,11 @@ export function GlobalGalleryView({
       'Costas',
       'Pernas',
       'Ombros',
+      'Trapézio',
       'Braços',
       'Bíceps',
       'Tríceps',
+      'Antebraço',
       'Abdômen',
       'Cardio',
     ];

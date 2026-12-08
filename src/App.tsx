@@ -830,9 +830,11 @@ export default function App() {
       'Costas',
       'Pernas',
       'Ombros',
+      'Trapézio',
       'Braços',
       'Bíceps',
       'Tríceps',
+      'Antebraço',
       'Abdômen',
       'Cardio',
     ];

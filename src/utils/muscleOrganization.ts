@@ -12,8 +12,10 @@ export const ANATOMICAL_MUSCLE_ORDER: MuscleGroup[] = [
   'Costas',
   'Pernas',
   'Ombros',
+  'Trapézio',
   'Bíceps',
   'Tríceps',
+  'Antebraço',
   'Abdômen',
   'Cardio',
 ];
@@ -24,7 +26,9 @@ export const STUDENT_QUICK_FILTERS: FilterOption[] = [
   'Costas',
   'Pernas',
   'Ombros',
+  'Trapézio',
   'Braços',
+  'Antebraço',
   'Abdômen',
 ];
 
@@ -37,8 +41,10 @@ const ANATOMICAL_RANK: Record<ExerciseMuscle, number> = {
   Glúteo: 2.3,
   Panturrilha: 2.4,
   Ombros: 3,
+  Trapézio: 3.5,
   Bíceps: 4,
   Tríceps: 5,
+  Antebraço: 5.5,
   Abdômen: 6,
   Cardio: 7,
   [UNASSIGNED_MUSCLE]: 99,
@@ -182,7 +188,23 @@ export function detectMuscleGroup(name: string): MuscleGroup | null {
     return 'Pernas';
   }
 
-  // 5. Bíceps (check before generic "pulley" or "cross")
+  // 5. Antebraço (check before generic "rosca" -> Bíceps and "flexao" -> Peito)
+  if (
+    matchesAnyKeyword(normalized, [
+      'antebraco',
+      'punho',
+      'rosca punho',
+      'flexao de punho',
+      'extensao de punho',
+      'rosca inversa',
+      'hand grip',
+      'pegada',
+    ])
+  ) {
+    return 'Antebraço';
+  }
+
+  // 6. Bíceps (check before generic "pulley" or "cross")
   if (
     matchesAnyKeyword(normalized, [
       'biceps',
@@ -195,7 +217,18 @@ export function detectMuscleGroup(name: string): MuscleGroup | null {
     return 'Bíceps';
   }
 
-  // 6. Costas Pulley / Puxada / Remada (check before Tríceps "pulley" and Ombros "frontal")
+  // 7. Trapézio (check before "remada" -> Costas and generic Ombros)
+  if (
+    matchesAnyKeyword(normalized, [
+      'trapezio',
+      'encolhimento',
+      'remada alta',
+    ])
+  ) {
+    return 'Trapézio';
+  }
+
+  // 8. Costas Pulley / Puxada / Remada (check before Tríceps "pulley" and Ombros "frontal")
   if (
     matchesAnyKeyword(normalized, [
       'puxada',
@@ -221,7 +254,7 @@ export function detectMuscleGroup(name: string): MuscleGroup | null {
     return 'Costas';
   }
 
-  // 7. Tríceps
+  // 9. Tríceps
   if (
     matchesAnyKeyword(normalized, [
       'triceps',
@@ -237,7 +270,7 @@ export function detectMuscleGroup(name: string): MuscleGroup | null {
     return 'Tríceps';
   }
 
-  // 8. Peito
+  // 10. Peito
   if (
     matchesAnyKeyword(normalized, [
       'supino',
@@ -257,7 +290,7 @@ export function detectMuscleGroup(name: string): MuscleGroup | null {
     return 'Peito';
   }
 
-  // 9. Ombros
+  // 11. Ombros
   if (
     matchesAnyKeyword(normalized, [
       'desenvolvimento',
@@ -265,7 +298,6 @@ export function detectMuscleGroup(name: string): MuscleGroup | null {
       'elevacao frontal',
       'lateral',
       'frontal',
-      'encolhimento',
       'militar',
       'arnold',
       'ombro',
@@ -337,7 +369,11 @@ export function matchesMuscleFilter(
 ): boolean {
   if (filter === 'Todos') return true;
   if (filter === 'Braços') {
-    return exerciseMuscle === 'Bíceps' || exerciseMuscle === 'Tríceps';
+    return (
+      exerciseMuscle === 'Bíceps' ||
+      exerciseMuscle === 'Tríceps' ||
+      exerciseMuscle === 'Antebraço'
+    );
   }
   if (filter === 'Pernas') {
     return LEG_SUBGROUPS.has(exerciseMuscle);
