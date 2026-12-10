@@ -472,7 +472,7 @@ export interface PhysicalAssessment {
   notes?: string;
 }
 
-export const OFFICIAL_APP_URL = 'https://fittrackacademia.netlify.app/';
+export const OFFICIAL_APP_URL = 'https://hardcoreacademia.netlify.app/';
 
 export function sortExercisesAlphabetically<T extends { name: string; id?: string }>(
   list: T[]
