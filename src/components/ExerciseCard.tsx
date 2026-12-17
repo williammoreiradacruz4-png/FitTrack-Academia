@@ -173,7 +173,12 @@ export function ExerciseCard({
           </button>
         )
       ) : (
-        <div className="relative w-20 h-20 min-w-[80px] rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800 bg-[#0b0c0e] shrink-0">
+        <button
+          type="button"
+          onClick={() => onSelectExercise(exercise)}
+          aria-label={`Ver execução e músculo foco de ${exercise.name}`}
+          className="relative w-20 h-20 min-w-[80px] rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800 hover:border-orange-500/60 bg-[#0b0c0e] shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+        >
           {hasValidImage ? (
             <img
               key={exercise.imageUrl}
@@ -188,7 +193,7 @@ export function ExerciseCard({
           ) : (
             <Dumbbell className="w-6 h-6 text-zinc-600" aria-hidden="true" />
           )}
-        </div>
+        </button>
       )}
 
       {/* Center Info & Controls */}

@@ -363,9 +363,83 @@ export function sortExercisesAnatomically<
   });
 }
 
+export function detectLegSubgroups(name: string): MuscleGroup[] {
+  const normalized = normalizeTextForKeywords(name);
+  if (!normalized) return [];
+
+  const matches: MuscleGroup[] = [];
+  if (
+    matchesAnyKeyword(normalized, [
+      'panturrilha',
+      'gemeos',
+      'flexao plantar',
+      'soleo',
+    ])
+  ) {
+    matches.push('Panturrilha');
+  }
+  if (
+    matchesAnyKeyword(normalized, [
+      'flexora',
+      'stiff',
+      'posterior',
+      'mesa flexora',
+      'cadeira flexora',
+    ])
+  ) {
+    matches.push('Posterior');
+  }
+  if (
+    matchesAnyKeyword(normalized, [
+      'gluteo',
+      'elevacao pelvica',
+      'pelvica',
+      'abdutora',
+      'bumbum',
+      'coice',
+      'stiff',
+    ])
+  ) {
+    matches.push('Glúteo');
+  }
+  if (
+    matchesAnyKeyword(normalized, [
+      'extensora',
+      'quadriceps',
+      'adutora',
+      'sissy',
+      'agachamento',
+      'leg press',
+      'leg',
+      'hack',
+      'afundo',
+      'passada',
+      'bulgaro',
+      'sumo',
+    ])
+  ) {
+    matches.push('Quadríceps');
+  }
+  if (
+    matchesAnyKeyword(normalized, [
+      'agachamento',
+      'bulgaro',
+      'afundo',
+      'passada',
+      'levantamento terra',
+      'terra',
+    ]) &&
+    !matches.includes('Glúteo')
+  ) {
+    matches.push('Glúteo');
+  }
+  return matches;
+}
+
 export function matchesMuscleFilter(
   exerciseMuscle: ExerciseMuscle,
-  filter: FilterOption
+  filter: FilterOption,
+  exerciseName?: string
 ): boolean {
   if (filter === 'Todos') return true;
   if (filter === 'Braços') {
@@ -377,6 +451,19 @@ export function matchesMuscleFilter(
   }
   if (filter === 'Pernas') {
     return LEG_SUBGROUPS.has(exerciseMuscle);
+  }
+  if (
+    exerciseMuscle === 'Pernas' &&
+    (filter === 'Quadríceps' ||
+      filter === 'Posterior' ||
+      filter === 'Glúteo' ||
+      filter === 'Panturrilha')
+  ) {
+    const detected = exerciseName ? detectLegSubgroups(exerciseName) : [];
+    if (detected.length > 0) {
+      return detected.includes(filter);
+    }
+    return true;
   }
   return exerciseMuscle === filter;
 }

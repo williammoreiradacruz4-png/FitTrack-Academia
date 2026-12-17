@@ -88,6 +88,7 @@ import { SystemPlaylistModal } from './components/SystemPlaylistModal';
 import { PromoBannerCarousel } from './components/PromoBannerCarousel';
 import { BannerManagerModal } from './components/BannerManagerModal';
 import { PushNotificationBar } from './components/PushNotificationBar';
+import { MascotMuscleMapModal } from './components/MascotMuscleMapModal';
 import { showAppPushNotification } from './utils/pushNotifications';
 import {
   SmartWorkoutCalendar,
@@ -209,6 +210,7 @@ export default function App() {
   const [isSystemPlaylistOpen, setIsSystemPlaylistOpen] = useState(false);
   const [isBannerModalOpen, setIsBannerModalOpen] = useState(false);
   const [isRemindersModalOpen, setIsRemindersModalOpen] = useState(false);
+  const [isMuscleMapOpen, setIsMuscleMapOpen] = useState(false);
   const [isLinkAcademyModalOpen, setIsLinkAcademyModalOpen] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
@@ -292,6 +294,7 @@ export default function App() {
     setIsSystemPlaylistOpen(false);
     setIsBannerModalOpen(false);
     setIsRemindersModalOpen(false);
+    setIsMuscleMapOpen(false);
     setIsQrModalOpen(false);
     setDetailsExercise(null);
     setDetailsFromGallery(false);
@@ -782,7 +785,7 @@ export default function App() {
   const filteredExercises = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
     return dayScopedExercises.filter((ex) => {
-      const matchesFilter = matchesMuscleFilter(ex.muscle, activeFilter);
+      const matchesFilter = matchesMuscleFilter(ex.muscle, activeFilter, ex.name);
       const matchesSearch =
         !normalizedSearch ||
         ex.name.toLowerCase().includes(normalizedSearch) ||
@@ -812,9 +815,13 @@ export default function App() {
   const libraryFilterTabs = useMemo<FilterOption[]>(() => {
     if (!isProfessor) {
       const hasCardio = dayScopedExercises.some((ex) => ex.muscle === 'Cardio');
-      return hasCardio
-        ? [...STUDENT_QUICK_FILTERS, 'Cardio']
-        : STUDENT_QUICK_FILTERS;
+      const tabs = hasCardio
+        ? [...STUDENT_QUICK_FILTERS, 'Cardio' as FilterOption]
+        : [...STUDENT_QUICK_FILTERS];
+      if (activeFilter !== 'Todos' && !tabs.includes(activeFilter)) {
+        tabs.splice(1, 0, activeFilter);
+      }
+      return tabs;
     }
 
     const present = new Set(dayScopedExercises.map((ex) => ex.muscle));
@@ -1617,27 +1624,43 @@ export default function App() {
           {/* Search & Muscle Filters */}
           {(isProfessor || dayScopedExercises.length > 0) && (
             <div className="space-y-3">
-            <div className="relative">
-              <Search
-                className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar exercício..."
-                aria-label="Buscar exercício"
-                className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-xl bg-[#14161a] border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-orange-500 transition-colors"
-              />
-              {searchQuery && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="relative flex-1">
+                <Search
+                  className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar exercício..."
+                  aria-label="Buscar exercício"
+                  className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-xl bg-[#14161a] border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-orange-500 transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Limpar busca"
+                    className="min-w-[44px] min-h-[44px] absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              {!isProfessor && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Limpar busca"
-                  className="min-w-[44px] min-h-[44px] absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                  onClick={() => setIsMuscleMapOpen(true)}
+                  className={`min-h-[44px] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                    activeFilter !== 'Todos'
+                      ? 'bg-emerald-500/15 border-emerald-500/55 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'bg-[#14161a] border-zinc-700 hover:border-emerald-500/60 text-zinc-100 hover:text-emerald-300'
+                  }`}
                 >
-                  <X className="w-4 h-4" aria-hidden="true" />
+                  <span>🧍 Ver Mapa Muscular</span>
                 </button>
               )}
             </div>
@@ -1969,12 +1992,24 @@ export default function App() {
       <ExerciseDetailsModal
         exercise={detailsExercise}
         isProfessor={Boolean(isProfessor && !detailsFromGallery)}
+        showMuscleMap={!isProfessor}
         onClose={() => {
           setDetailsExercise(null);
           setDetailsFromGallery(false);
         }}
         onEditAsTeacher={(ex) => handleOpenEditModal(ex)}
       />
+
+      {/* Interactive Student Mascot Muscle Map Modal */}
+      {!isProfessor && (
+        <MascotMuscleMapModal
+          isOpen={isMuscleMapOpen}
+          activeFilter={activeFilter}
+          matchingCount={filteredExercises.length}
+          onSelectFilter={(nextFilter) => setActiveFilter(nextFilter)}
+          onClose={() => setIsMuscleMapOpen(false)}
+        />
+      )}
 
       {/* Student Link / Switch Academy Modal */}
       {!isProfessor && (

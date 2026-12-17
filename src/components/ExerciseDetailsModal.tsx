@@ -7,10 +7,13 @@ import {
   isTimeBasedExercise,
 } from '../types/workout';
 import { getVideoBlob, parseVideoUrl } from '../utils/videoStorage';
+import { resolveExerciseMuscle } from '../utils/muscleOrganization';
+import { MascotMuscleMap, highlightMascotMuscle } from './MascotMuscleMap';
 
 interface ExerciseDetailsModalProps {
   exercise: Exercise | null;
   isProfessor: boolean;
+  showMuscleMap?: boolean;
   onClose: () => void;
   onEditAsTeacher: (exercise: Exercise) => void;
 }
@@ -20,6 +23,7 @@ type DetailTab = 'written' | 'video';
 export function ExerciseDetailsModal({
   exercise,
   isProfessor,
+  showMuscleMap = false,
   onClose,
   onEditAsTeacher,
 }: ExerciseDetailsModalProps) {
@@ -177,6 +181,22 @@ export function ExerciseDetailsModal({
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
+
+        {/* Realistic Interactive Mascot Muscle Map (Student View) */}
+        {showMuscleMap && (() => {
+          const resolvedMuscle = resolveExerciseMuscle(exercise);
+          const mascotHighlight = highlightMascotMuscle(resolvedMuscle, exercise.name);
+          if (mascotHighlight.regionIds.length === 0) return null;
+          return (
+            <div className="mt-4 bg-[#0b0c0e] border border-zinc-800 rounded-2xl p-3 sm:p-4">
+              <MascotMuscleMap
+                activeMuscle={resolvedMuscle}
+                exerciseName={exercise.name}
+                compact
+              />
+            </div>
+          );
+        })()}
 
         {/* Student Mode Switcher: Informação escrita vs Vídeo explicativo */}
         <div
