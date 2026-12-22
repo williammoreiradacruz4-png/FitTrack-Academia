@@ -333,6 +333,7 @@ export interface StudentWorkoutRecord {
   updatedAt: string;
   lastResetDate?: string;
   professorName?: string;
+  imagesFromLibrary?: boolean;
 }
 
 export const GALLERY_GYM_CODE = 'FITTRACK-GALERIA';

@@ -868,39 +868,335 @@ export async function importGalleryExercisesToGym(
 
 /* ==================== fittrack_student_workouts (Treinos Liberados) ==================== */
 
-export async function saveStudentWorkout(
-  record: StudentWorkoutRecord
-): Promise<{ syncedToCloud: boolean }> {
-  const cleanCpf = normalizeCpf(record.cpf);
-  const cleanCode = normalizeAcademyCode(record.gymCode || record.academyCode);
-  if (cleanCpf.length !== 11 || !cleanCode) {
-    return { syncedToCloud: false };
+const FIRESTORE_SAFE_DOC_BYTES = 850_000;
+const LIBRARY_HYDRATION_TTL_MS = 60_000;
+
+interface LibraryMediaIndex {
+  fetchedAt: number;
+  byId: Map<string, Partial<Exercise>>;
+  byName: Map<string, Partial<Exercise>>;
+}
+
+const libraryMediaCacheByGym = new Map<string, LibraryMediaIndex>();
+
+function estimateUtf8Bytes(value: unknown): number {
+  try {
+    const json = JSON.stringify(value);
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(json).length;
+    }
+    return json.length * 2;
+  } catch {
+    return 0;
+  }
+}
+
+function isDocumentTooLargeError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    msg.includes('exceeds the maximum allowed size') ||
+    msg.includes('longer than') ||
+    msg.includes('1048') ||
+    msg.includes('maximum document size') ||
+    msg.includes('payload size') ||
+    msg.includes('resource-exhausted')
+  );
+}
+
+function formatFirestoreWriteError(error: unknown, fallback: string): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  const lowerMsg = msg.toLowerCase();
+
+  if (isDocumentTooLargeError(error)) {
+    return 'O treino ficou grande demais para um único documento do Firebase (limite de 1 MB). Tente remover vídeos pesados ou reduzir o número de exercícios com fotos grandes.';
+  }
+  if (code.includes('permission-denied') || lowerMsg.includes('permission')) {
+    return 'Sem permissão no Firebase para salvar este treino. Verifique as regras do Firestore.';
+  }
+  if (code.includes('unavailable') || lowerMsg.includes('offline') || lowerMsg.includes('network')) {
+    return 'O servidor do Firebase está temporariamente indisponível. Tente novamente em instantes.';
+  }
+  if (code.includes('invalid-argument') || lowerMsg.includes('invalid data')) {
+    return 'Algum campo do exercício está em formato inválido para o Firebase. Revise os dados e tente novamente.';
+  }
+  return `${fallback} (${code || 'erro ao gravar'})`;
+}
+
+function sanitizeExerciseNumbers(ex: Exercise): Exercise {
+  const safeWeight = Number.isFinite(ex.weight) ? ex.weight : 0;
+  const safeDuration =
+    ex.durationSeconds !== undefined && Number.isFinite(ex.durationSeconds)
+      ? Math.max(0, Math.round(ex.durationSeconds))
+      : undefined;
+  return {
+    ...ex,
+    weight: safeWeight,
+    durationSeconds: safeDuration,
+  };
+}
+
+function stripInlineVideoData(ex: Exercise): Exercise {
+  if (!ex.videoDataUrl) return ex;
+  const copy = { ...ex };
+  delete copy.videoDataUrl;
+  return copy;
+}
+
+function stripInlineDataImages(ex: Exercise): Exercise {
+  if (!ex.imageUrl || !ex.imageUrl.startsWith('data:')) return ex;
+  const copy = { ...ex };
+  delete copy.imageUrl;
+  return copy;
+}
+
+async function offloadExerciseVideoDataUrlToChunk(ex: Exercise): Promise<Exercise> {
+  if (!ex.videoDataUrl || !ex.videoDataUrl.startsWith('data:')) {
+    return ex;
+  }
+  try {
+    const commaIdx = ex.videoDataUrl.indexOf(',');
+    if (commaIdx === -1) {
+      return stripInlineVideoData(ex);
+    }
+    const header = ex.videoDataUrl.slice(5, commaIdx);
+    const base64Data = ex.videoDataUrl.slice(commaIdx + 1);
+    const mimeType = header.split(';')[0] || ex.videoMimeType || 'video/mp4';
+    const videoId =
+      ex.videoFileId || `vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nowIso = new Date().toISOString();
+
+    const rawBytes = base64ToUint8(base64Data);
+    const totalChunks = Math.max(1, Math.ceil(rawBytes.length / SYSTEM_MEDIA_RAW_CHUNK_BYTES));
+    const CONCURRENCY = 4;
+
+    for (let startIdx = 0; startIdx < totalChunks; startIdx += CONCURRENCY) {
+      const batchIndices: number[] = [];
+      for (
+        let idx = startIdx;
+        idx < Math.min(totalChunks, startIdx + CONCURRENCY);
+        idx++
+      ) {
+        batchIndices.push(idx);
+      }
+      await Promise.all(
+        batchIndices.map(async (i) => {
+          const byteStart = i * SYSTEM_MEDIA_RAW_CHUNK_BYTES;
+          const byteEnd = Math.min(rawBytes.length, byteStart + SYSTEM_MEDIA_RAW_CHUNK_BYTES);
+          const sliceBase64 = uint8ToBase64(rawBytes.subarray(byteStart, byteEnd));
+          const chunkDocId = getLibraryDocId(
+            EXERCISE_VIDEO_CHUNK_CODE,
+            `${videoId}_${i}`
+          );
+          await setDoc(doc(db, 'fittrack_library', chunkDocId), {
+            id: `${videoId}_${i}`,
+            parentId: videoId,
+            chunkIndex: i,
+            data: sliceBase64,
+            gymCode: EXERCISE_VIDEO_CHUNK_CODE,
+            updatedAt: nowIso,
+          });
+        })
+      );
+    }
+
+    const updated = stripInlineVideoData(ex);
+    return {
+      ...updated,
+      videoFileId: videoId,
+      videoChunkCount: totalChunks,
+      videoMimeType: mimeType,
+      videoSizeBytes: rawBytes.length,
+    };
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, 'fittrack_library');
+    return ex;
+  }
+}
+
+async function getLibraryMediaIndex(gymCode: string): Promise<LibraryMediaIndex | null> {
+  const cleanCode = normalizeAcademyCode(gymCode);
+  if (!cleanCode || isBrowserOffline()) return null;
+
+  const cached = libraryMediaCacheByGym.get(cleanCode);
+  if (cached && Date.now() - cached.fetchedAt < LIBRARY_HYDRATION_TTL_MS) {
+    return cached;
   }
 
-  const cleanRecord = sanitizeForFirestore({
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'fittrack_library'), where('gymCode', '==', cleanCode))
+    );
+    const byId = new Map<string, Partial<Exercise>>();
+    const byName = new Map<string, Partial<Exercise>>();
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as Exercise;
+      if (!data || !data.id) return;
+      const meta: Partial<Exercise> = {
+        imageUrl: data.imageUrl,
+        videoUrl: data.videoUrl,
+        videoFileId: data.videoFileId,
+        videoFileName: data.videoFileName,
+        videoDurationLabel: data.videoDurationLabel,
+        videoChunkCount: data.videoChunkCount,
+        videoMimeType: data.videoMimeType,
+        videoSizeBytes: data.videoSizeBytes,
+      };
+      byId.set(data.id, meta);
+      if (data.name) {
+        byName.set(normalizeExerciseNameOnly(data.name), meta);
+      }
+    });
+    const index: LibraryMediaIndex = { fetchedAt: Date.now(), byId, byName };
+    libraryMediaCacheByGym.set(cleanCode, index);
+    return index;
+  } catch {
+    return cached ?? null;
+  }
+}
+
+async function hydrateWorkoutExercisesFromLibrary(
+  gymCode: string,
+  exercises: Exercise[],
+  forceHydrate = false
+): Promise<Exercise[]> {
+  if (!gymCode || exercises.length === 0) return exercises;
+  const needsHydration =
+    forceHydrate ||
+    exercises.some(
+      (ex) =>
+        !ex.imageUrl ||
+        (ex.videoFileId && !ex.videoChunkCount && !ex.videoDataUrl)
+    );
+  if (!needsHydration) return exercises;
+
+  const index = await getLibraryMediaIndex(gymCode);
+  if (!index) return exercises;
+
+  return exercises.map((ex) => {
+    const match =
+      index.byId.get(ex.id) ??
+      index.byName.get(normalizeExerciseNameOnly(ex.name));
+    if (!match) return ex;
+    return {
+      ...ex,
+      imageUrl: ex.imageUrl || match.imageUrl,
+      videoUrl: ex.videoUrl || match.videoUrl,
+      videoFileId: ex.videoFileId || match.videoFileId,
+      videoFileName: ex.videoFileName || match.videoFileName,
+      videoDurationLabel: ex.videoDurationLabel || match.videoDurationLabel,
+      videoChunkCount: ex.videoChunkCount ?? match.videoChunkCount,
+      videoMimeType: ex.videoMimeType || match.videoMimeType,
+      videoSizeBytes: ex.videoSizeBytes ?? match.videoSizeBytes,
+    };
+  });
+}
+
+export async function saveStudentWorkout(
+  record: StudentWorkoutRecord
+): Promise<{ syncedToCloud: boolean; error?: string }> {
+  const cleanCpf = normalizeCpf(record.cpf);
+  const cleanCode = normalizeAcademyCode(record.gymCode || record.academyCode);
+  if (cleanCpf.length !== 11) {
+    return {
+      syncedToCloud: false,
+      error: 'CPF do aluno inválido. Informe os 11 dígitos antes de liberar o treino.',
+    };
+  }
+  if (!cleanCode) {
+    return {
+      syncedToCloud: false,
+      error: 'Código da academia não identificado. Saia e entre novamente na conta do professor.',
+    };
+  }
+
+  if (isBrowserOffline()) {
+    return {
+      syncedToCloud: false,
+      error: 'O navegador está informando modo offline. Verifique sua conexão e tente novamente.',
+    };
+  }
+
+  const normalizedExercises = Array.isArray(record.exercises)
+    ? sortExercisesAnatomically(
+        record.exercises.map((ex) => sanitizeExerciseNumbers(withAutoDetectedMuscle(ex)))
+      )
+    : [];
+
+  // Move any inline videoDataUrl into chunk docs so student workout docs stay small and fast
+  const exercisesWithChunkedVideos = await Promise.all(
+    normalizedExercises.map((ex) => offloadExerciseVideoDataUrlToChunk(ex))
+  );
+
+  let compactExercises = exercisesWithChunkedVideos.map(stripInlineVideoData);
+  let imagesFromLibrary = false;
+
+  let cleanRecord = sanitizeForFirestore<StudentWorkoutRecord>({
     ...record,
     cpf: cleanCpf,
     gymCode: cleanCode,
     academyCode: cleanCode,
-    exercises: Array.isArray(record.exercises)
-      ? sortExercisesAnatomically(record.exercises.map(withAutoDetectedMuscle))
-      : [],
+    exercises: compactExercises,
   });
 
-  if (isBrowserOffline()) {
-    return { syncedToCloud: false };
+  // Keep document comfortably below Firestore's 1 MiB limit by hydrating base64 images from fittrack_library
+  if (estimateUtf8Bytes(cleanRecord) > FIRESTORE_SAFE_DOC_BYTES) {
+    compactExercises = compactExercises.map(stripInlineDataImages);
+    imagesFromLibrary = true;
+    cleanRecord = sanitizeForFirestore<StudentWorkoutRecord>({
+      ...cleanRecord,
+      exercises: compactExercises,
+      imagesFromLibrary: true,
+    });
   }
 
   try {
     await setDoc(doc(db, 'fittrack_student_workouts', cleanCpf), cleanRecord);
     return { syncedToCloud: true };
   } catch (error) {
+    // Safety retry: if Firestore still rejects due to document size, strip inline data images & videos
+    if (!imagesFromLibrary && isDocumentTooLargeError(error)) {
+      try {
+        const fallbackRecord = sanitizeForFirestore<StudentWorkoutRecord>({
+          ...cleanRecord,
+          exercises: cleanRecord.exercises
+            .map(stripInlineVideoData)
+            .map(stripInlineDataImages),
+          imagesFromLibrary: true,
+        });
+        await setDoc(doc(db, 'fittrack_student_workouts', cleanCpf), fallbackRecord);
+        return { syncedToCloud: true };
+      } catch (retryError) {
+        logFirestoreError(
+          retryError,
+          OperationType.WRITE,
+          `fittrack_student_workouts/${cleanCpf}`
+        );
+        return {
+          syncedToCloud: false,
+          error: formatFirestoreWriteError(
+            retryError,
+            'Não foi possível sincronizar o treino com o Firebase.'
+          ),
+        };
+      }
+    }
+
     logFirestoreError(
       error,
       OperationType.WRITE,
       `fittrack_student_workouts/${cleanCpf}`
     );
-    return { syncedToCloud: false };
+    return {
+      syncedToCloud: false,
+      error: formatFirestoreWriteError(
+        error,
+        'Não foi possível sincronizar o treino com o Firebase.'
+      ),
+    };
   }
 }
 
@@ -927,14 +1223,40 @@ export async function updateStudentWorkoutExercises(
   const cpf = normalizeCpf(rawCpf);
   if (cpf.length !== 11 || isBrowserOffline()) return;
 
-  const cleanExercises = sanitizeForFirestore(exercises);
+  let cleanExercises = sanitizeForFirestore(
+    exercises.map((ex) => stripInlineVideoData(sanitizeExerciseNumbers(ex)))
+  );
+  let imagesFromLibrary: boolean | undefined;
+
+  if (estimateUtf8Bytes(cleanExercises) > FIRESTORE_SAFE_DOC_BYTES) {
+    cleanExercises = cleanExercises.map(stripInlineDataImages);
+    imagesFromLibrary = true;
+  }
+
+  const updatePayload: Record<string, unknown> = {
+    exercises: cleanExercises,
+    lastResetDate: lastResetDate ?? getLocalDateKey(),
+    updatedAt: new Date().toISOString(),
+  };
+  if (imagesFromLibrary) {
+    updatePayload.imagesFromLibrary = true;
+  }
+
   try {
-    await updateDoc(doc(db, 'fittrack_student_workouts', cpf), {
-      exercises: cleanExercises,
-      lastResetDate: lastResetDate ?? getLocalDateKey(),
-      updatedAt: new Date().toISOString(),
-    });
+    await updateDoc(doc(db, 'fittrack_student_workouts', cpf), updatePayload);
   } catch (error) {
+    if (!imagesFromLibrary && isDocumentTooLargeError(error)) {
+      try {
+        await updateDoc(doc(db, 'fittrack_student_workouts', cpf), {
+          ...updatePayload,
+          exercises: cleanExercises.map(stripInlineDataImages),
+          imagesFromLibrary: true,
+        });
+        return;
+      } catch {
+        // Fall through to log error
+      }
+    }
     logFirestoreError(
       error,
       OperationType.UPDATE,
@@ -964,11 +1286,17 @@ export async function fetchStudentWorkoutByCpf(
       if (cleanExpectedGym && recordGym !== cleanExpectedGym) {
         return null;
       }
+      const sorted = Array.isArray(data.exercises)
+        ? sortExercisesAnatomically(data.exercises.map(withAutoDetectedMuscle))
+        : [];
+      const hydrated = await hydrateWorkoutExercisesFromLibrary(
+        recordGym,
+        sorted,
+        Boolean(data.imagesFromLibrary)
+      );
       return {
         ...data,
-        exercises: Array.isArray(data.exercises)
-          ? sortExercisesAnatomically(data.exercises.map(withAutoDetectedMuscle))
-          : [],
+        exercises: hydrated,
       };
     }
   } catch (error) {
@@ -997,9 +1325,12 @@ export function subscribeStudentWorkout(
     ? normalizeAcademyCode(expectedGymCode)
     : '';
 
+  let latestSnapshotToken = 0;
+
   return onSnapshot(
     doc(db, 'fittrack_student_workouts', cpf),
     (snap) => {
+      const token = ++latestSnapshotToken;
       if (snap.exists()) {
         const data = snap.data() as StudentWorkoutRecord;
         const recordGym = normalizeAcademyCode(
@@ -1009,12 +1340,33 @@ export function subscribeStudentWorkout(
           onUpdate(null);
           return;
         }
+        const sorted = Array.isArray(data.exercises)
+          ? sortExercisesAnatomically(data.exercises.map(withAutoDetectedMuscle))
+          : [];
         onUpdate({
           ...data,
-          exercises: Array.isArray(data.exercises)
-            ? sortExercisesAnatomically(data.exercises.map(withAutoDetectedMuscle))
-            : [],
+          exercises: sorted,
         });
+        if (
+          data.imagesFromLibrary ||
+          sorted.some(
+            (ex) =>
+              !ex.imageUrl ||
+              (ex.videoFileId && !ex.videoChunkCount && !ex.videoDataUrl)
+          )
+        ) {
+          void hydrateWorkoutExercisesFromLibrary(
+            recordGym,
+            sorted,
+            Boolean(data.imagesFromLibrary)
+          ).then((hydrated) => {
+            if (token !== latestSnapshotToken) return;
+            onUpdate({
+              ...data,
+              exercises: hydrated,
+            });
+          });
+        }
       } else {
         onUpdate(null);
       }
@@ -1780,24 +2132,8 @@ export async function saveExerciseVideoToCloud(
     // Cache locally on the uploader's device for instant playback
     await saveVideoBlob(videoId, file).catch(() => undefined);
 
-    // Small video fits directly inside the exercise document
-    if (file.size <= SYSTEM_MEDIA_RAW_CHUNK_BYTES) {
-      onProgress?.(55);
-      const buf = await file.arrayBuffer();
-      const base64 = uint8ToBase64(new Uint8Array(buf));
-      onProgress?.(100);
-      return {
-        syncedToCloud: true,
-        videoFileId: videoId,
-        videoDataUrl: `data:${mimeType};base64,${base64}`,
-        videoChunkCount: 0,
-        videoMimeType: mimeType,
-        videoSizeBytes: file.size,
-      };
-    }
-
-    // Upload larger videos in memory-safe 450 KB binary chunks to Firestore
-    const totalChunks = Math.ceil(file.size / SYSTEM_MEDIA_RAW_CHUNK_BYTES);
+    // Always upload video files as chunk doc(s) so neither library nor student workout docs bloat past 1 MB
+    const totalChunks = Math.max(1, Math.ceil(file.size / SYSTEM_MEDIA_RAW_CHUNK_BYTES));
     const CONCURRENCY = 4;
     let completed = 0;
 

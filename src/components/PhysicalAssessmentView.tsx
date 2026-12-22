@@ -924,7 +924,8 @@ export function PhysicalAssessmentView({
 
       if (!res.syncedToCloud) {
         setWorkoutErrorMsg(
-          'Não foi possível sincronizar o treino com o Firebase. Verifique sua conexão e tente novamente.'
+          res.error ||
+            'Não foi possível sincronizar o treino com o Firebase. Tente novamente.'
         );
         return;
       }
