@@ -11,12 +11,12 @@ import {
   getDaysForRange,
   isTimeBasedExercise,
 } from '../types/workout';
-import { compressImageFile } from '../utils/imageCompression';
+import { compressImageFile, resolveExerciseImageUrl } from '../utils/imageCompression';
 import {
   deleteVideoBlob,
   readVideoDurationSeconds,
-  saveVideoBlob,
 } from '../utils/videoStorage';
+import { saveExerciseVideoToCloud } from '../utils/fittrackStore';
 import { detectMuscleGroup } from '../utils/muscleOrganization';
 import { GalleryImagePickerModal } from './GalleryImagePickerModal';
 
@@ -57,9 +57,14 @@ export function ExerciseModal({
   const [videoUrl, setVideoUrl] = useState('');
   const [videoFileId, setVideoFileId] = useState<string | undefined>(undefined);
   const [videoFileName, setVideoFileName] = useState<string | undefined>(undefined);
+  const [videoDataUrl, setVideoDataUrl] = useState<string | undefined>(undefined);
+  const [videoChunkCount, setVideoChunkCount] = useState<number | undefined>(undefined);
+  const [videoMimeType, setVideoMimeType] = useState<string | undefined>(undefined);
+  const [videoSizeBytes, setVideoSizeBytes] = useState<number | undefined>(undefined);
   const [videoDurationLabel, setVideoDurationLabel] = useState('');
   const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null);
   const [removedVideoFileId, setRemovedVideoFileId] = useState<string | undefined>(undefined);
+  const [videoUploadProgress, setVideoUploadProgress] = useState<number | null>(null);
   const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [isGalleryPickerOpen, setIsGalleryPickerOpen] = useState(false);
@@ -127,8 +132,12 @@ export function ExerciseModal({
       setVideoUrl(editingExercise.videoUrl ?? '');
       setVideoFileId(editingExercise.videoFileId);
       setVideoFileName(editingExercise.videoFileName);
+      setVideoDataUrl(editingExercise.videoDataUrl);
+      setVideoChunkCount(editingExercise.videoChunkCount);
+      setVideoMimeType(editingExercise.videoMimeType);
+      setVideoSizeBytes(editingExercise.videoSizeBytes);
       setVideoDurationLabel(editingExercise.videoDurationLabel ?? '');
-      setImageUrl(editingExercise.imageUrl);
+      setImageUrl(resolveExerciseImageUrl(editingExercise.imageUrl));
       setSelectedDays(editingExercise.days ?? []);
       setIsConjugated(Boolean(editingExercise.isConjugated));
     } else {
@@ -152,6 +161,10 @@ export function ExerciseModal({
       setVideoUrl('');
       setVideoFileId(undefined);
       setVideoFileName(undefined);
+      setVideoDataUrl(undefined);
+      setVideoChunkCount(undefined);
+      setVideoMimeType(undefined);
+      setVideoSizeBytes(undefined);
       setVideoDurationLabel('');
       setImageUrl(undefined);
       setSelectedDays(defaultDay ? [defaultDay] : []);
@@ -159,6 +172,7 @@ export function ExerciseModal({
     }
     setPendingVideoFile(null);
     setRemovedVideoFileId(undefined);
+    setVideoUploadProgress(null);
     setIsSaving(false);
     setErrorMsg('');
     setSavedFeedback('');
@@ -235,6 +249,11 @@ export function ExerciseModal({
     setPendingVideoFile(null);
     setVideoFileId(undefined);
     setVideoFileName(undefined);
+    setVideoDataUrl(undefined);
+    setVideoChunkCount(undefined);
+    setVideoMimeType(undefined);
+    setVideoSizeBytes(undefined);
+    setVideoUploadProgress(null);
   };
 
   const resetForNextEntry = (keepMuscle: ExerciseMuscle) => {
@@ -253,9 +272,14 @@ export function ExerciseModal({
     setVideoUrl('');
     setVideoFileId(undefined);
     setVideoFileName(undefined);
+    setVideoDataUrl(undefined);
+    setVideoChunkCount(undefined);
+    setVideoMimeType(undefined);
+    setVideoSizeBytes(undefined);
     setVideoDurationLabel('');
     setPendingVideoFile(null);
     setRemovedVideoFileId(undefined);
+    setVideoUploadProgress(null);
     setImageUrl(undefined);
     setSelectedDays(defaultDay ? [defaultDay] : []);
     setIsConjugated(false);
@@ -280,20 +304,46 @@ export function ExerciseModal({
     try {
       let nextVideoFileId = videoFileId;
       let nextVideoFileName = videoFileName;
+      let nextVideoDataUrl = videoDataUrl;
+      let nextVideoChunkCount = videoChunkCount;
+      let nextVideoMimeType = videoMimeType;
+      let nextVideoSizeBytes = videoSizeBytes;
 
       if (removedVideoFileId) {
+        // Clear local blob cache only; keep cloud chunks so already-released student workouts remain playable
         await deleteVideoBlob(removedVideoFileId).catch(() => undefined);
         if (nextVideoFileId === removedVideoFileId) {
           nextVideoFileId = undefined;
           nextVideoFileName = undefined;
+          nextVideoDataUrl = undefined;
+          nextVideoChunkCount = undefined;
+          nextVideoMimeType = undefined;
+          nextVideoSizeBytes = undefined;
         }
       }
 
       if (pendingVideoFile) {
-        const newVideoId = `vid-${Date.now()}`;
-        await saveVideoBlob(newVideoId, pendingVideoFile);
-        nextVideoFileId = newVideoId;
+        const newVideoId = `vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        setVideoUploadProgress(2);
+        const uploadRes = await saveExerciseVideoToCloud(
+          newVideoId,
+          pendingVideoFile,
+          (pct) => setVideoUploadProgress(pct)
+        );
+        if (!uploadRes.syncedToCloud) {
+          setErrorMsg(
+            uploadRes.error ||
+              'Não foi possível sincronizar o vídeo no Firebase. Tente um arquivo menor ou cole um link (YouTube, Vimeo ou Drive).'
+          );
+          setVideoUploadProgress(null);
+          return;
+        }
+        nextVideoFileId = uploadRes.videoFileId ?? newVideoId;
         nextVideoFileName = pendingVideoFile.name;
+        nextVideoDataUrl = uploadRes.videoDataUrl;
+        nextVideoChunkCount = uploadRes.videoChunkCount;
+        nextVideoMimeType = uploadRes.videoMimeType;
+        nextVideoSizeBytes = uploadRes.videoSizeBytes;
       }
 
       const isCardio = muscle === 'Cardio';
@@ -304,6 +354,7 @@ export function ExerciseModal({
       if (isCardio && (Number.isNaN(parsedDuration) || parsedDuration <= 0)) {
         setErrorMsg('Informe o tempo em minutos para o exercício de cardio.');
         setIsSaving(false);
+        setVideoUploadProgress(null);
         return;
       }
 
@@ -330,7 +381,11 @@ export function ExerciseModal({
           videoFileId: nextVideoFileId,
           videoFileName: nextVideoFileName,
           videoDurationLabel: videoDurationLabel.trim() || undefined,
-          imageUrl,
+          videoDataUrl: nextVideoDataUrl,
+          videoChunkCount: nextVideoChunkCount,
+          videoMimeType: nextVideoMimeType,
+          videoSizeBytes: nextVideoSizeBytes,
+          imageUrl: resolveExerciseImageUrl(imageUrl),
           days: !isCreator && selectedDays.length > 0 ? selectedDays : undefined,
           isConjugated: isConjugated || undefined,
         },
@@ -344,10 +399,11 @@ export function ExerciseModal({
         onClose();
       }
     } catch {
-      setErrorMsg('Não foi possível salvar o vídeo localmente. Tente usar um link ou arquivo menor.');
+      setErrorMsg('Não foi possível salvar o vídeo na nuvem. Tente usar um link (YouTube/Vimeo/Drive) ou um arquivo menor.');
     } finally {
       savingLockRef.current = false;
       setIsSaving(false);
+      setVideoUploadProgress(null);
     }
   };
 
@@ -841,6 +897,25 @@ export function ExerciseModal({
                   </div>
                 )}
               </div>
+
+              {videoUploadProgress !== null && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-orange-300 font-medium">
+                    <span>Enviando vídeo para a nuvem (computador e celular)...</span>
+                    <span className="font-mono tabular-nums">{videoUploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full bg-orange-500 transition-all duration-150"
+                      style={{ width: `${videoUploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[11px] text-zinc-500 leading-relaxed">
+                Arquivos de vídeo enviados aqui (até 100 MB) são sincronizados no Firebase para abrir também no celular dos alunos. Para vídeos muito longos, recomendamos colar um link do YouTube, Vimeo ou Google Drive.
+              </p>
             </div>
           </div>
 
@@ -886,7 +961,7 @@ export function ExerciseModal({
           onClose={() => setIsGalleryPickerOpen(false)}
           onSelectImage={(selected) => {
             if (selected.imageUrl) {
-              setImageUrl(selected.imageUrl);
+              setImageUrl(resolveExerciseImageUrl(selected.imageUrl));
             }
             if (!editingExercise && !name.trim()) {
               setName(selected.name);

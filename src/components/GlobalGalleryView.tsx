@@ -28,6 +28,7 @@ import {
   withAutoDetectedMuscle,
 } from '../utils/muscleOrganization';
 import { MuscleGroupSection } from './MuscleGroupSection';
+import { resolveExerciseImageUrl } from '../utils/imageCompression';
 
 interface GlobalGalleryViewProps {
   galleryExercises: Exercise[];
@@ -59,18 +60,19 @@ function normalizeNameOnly(name: string): string {
 
 function GalleryThumb({ exercise }: { exercise: Exercise }) {
   const [imgError, setImgError] = useState(false);
+  const resolvedUrl = resolveExerciseImageUrl(exercise.imageUrl);
 
   useEffect(() => {
     setImgError(false);
-  }, [exercise.imageUrl]);
+  }, [resolvedUrl]);
 
-  if (exercise.imageUrl && !imgError) {
+  if (resolvedUrl && !imgError) {
     return (
       <img
-        key={exercise.imageUrl}
-        src={exercise.imageUrl}
+        key={resolvedUrl}
+        src={resolvedUrl}
         alt={exercise.name}
-        referrerPolicy={exercise.imageUrl.startsWith('data:') ? undefined : 'no-referrer'}
+        referrerPolicy={resolvedUrl.startsWith('data:') ? undefined : 'no-referrer'}
         onError={() => setImgError(true)}
         className="w-full h-full object-cover"
       />
@@ -404,7 +406,11 @@ export function GlobalGalleryView({
                     const hasWritten = Boolean(
                       exercise.executionInstructions?.trim() || exercise.notes?.trim()
                     );
-                    const hasVideo = Boolean(exercise.videoUrl?.trim());
+                    const hasVideo = Boolean(
+                      exercise.videoUrl?.trim() ||
+                        exercise.videoFileId ||
+                        exercise.videoDataUrl
+                    );
                     const metricText = isCardio
                       ? `${formatCardioMinutes(exercise.durationSeconds)} min`
                       : isTimeBased

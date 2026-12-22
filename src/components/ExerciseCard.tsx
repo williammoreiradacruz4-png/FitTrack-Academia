@@ -9,6 +9,7 @@ import {
   formatCardioMinutes,
   isTimeBasedExercise,
 } from '../types/workout';
+import { resolveExerciseImageUrl } from '../utils/imageCompression';
 
 interface ExerciseCardProps {
   exercise: Exercise;
@@ -40,12 +41,13 @@ export function ExerciseCard({
   onDelete,
 }: ExerciseCardProps) {
   const [imgError, setImgError] = useState(false);
+  const resolvedImageUrl = resolveExerciseImageUrl(exercise.imageUrl);
 
   useEffect(() => {
     setImgError(false);
-  }, [exercise.imageUrl]);
+  }, [resolvedImageUrl]);
 
-  const hasValidImage = Boolean(exercise.imageUrl) && !imgError;
+  const hasValidImage = Boolean(resolvedImageUrl) && !imgError;
   const isCardio = exercise.muscle === 'Cardio';
   const isTimeBased = isTimeBasedExercise(exercise.muscle, exercise.name);
   const metricValue = isCardio
@@ -113,10 +115,10 @@ export function ExerciseCard({
             {hasValidImage ? (
               <>
                 <img
-                  key={exercise.imageUrl}
-                  src={exercise.imageUrl}
+                  key={resolvedImageUrl}
+                  src={resolvedImageUrl}
                   alt={exercise.name}
-                  referrerPolicy={exercise.imageUrl?.startsWith('data:') ? undefined : 'no-referrer'}
+                  referrerPolicy={resolvedImageUrl?.startsWith('data:') ? undefined : 'no-referrer'}
                   onError={() => setImgError(true)}
                   className={`w-full h-full object-cover transition-opacity duration-150 ${
                     exercise.completed ? 'opacity-60' : 'opacity-100'
@@ -151,10 +153,10 @@ export function ExerciseCard({
             {hasValidImage ? (
               <>
                 <img
-                  key={exercise.imageUrl}
-                  src={exercise.imageUrl}
+                  key={resolvedImageUrl}
+                  src={resolvedImageUrl}
                   alt={exercise.name}
-                  referrerPolicy={exercise.imageUrl?.startsWith('data:') ? undefined : 'no-referrer'}
+                  referrerPolicy={resolvedImageUrl?.startsWith('data:') ? undefined : 'no-referrer'}
                   onError={() => setImgError(true)}
                   className={`w-full h-full object-cover transition-opacity duration-150 ${
                     exercise.completed ? 'opacity-60' : 'opacity-100'
@@ -181,10 +183,10 @@ export function ExerciseCard({
         >
           {hasValidImage ? (
             <img
-              key={exercise.imageUrl}
-              src={exercise.imageUrl}
+              key={resolvedImageUrl}
+              src={resolvedImageUrl}
               alt={exercise.name}
-              referrerPolicy={exercise.imageUrl?.startsWith('data:') ? undefined : 'no-referrer'}
+              referrerPolicy={resolvedImageUrl?.startsWith('data:') ? undefined : 'no-referrer'}
               onError={() => setImgError(true)}
               className={`w-full h-full object-cover transition-opacity duration-150 ${
                 exercise.completed ? 'opacity-60' : 'opacity-100'
@@ -250,7 +252,7 @@ export function ExerciseCard({
               <span className="text-zinc-400">{dayLabel}</span>
             </>
           )}
-          {(exercise.videoUrl || exercise.videoFileId) && (
+          {(exercise.videoUrl || exercise.videoFileId || exercise.videoDataUrl) && (
             <>
               <span aria-hidden="true">·</span>
               <span className="text-zinc-300">Vídeo</span>

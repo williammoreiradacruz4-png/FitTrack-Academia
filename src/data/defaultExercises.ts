@@ -1,8 +1,9 @@
-import benchPressImg from '../assets/images/exercise_bench_press_1794677983202.jpg';
-import latPulldownImg from '../assets/images/exercise_lat_pulldown_1794677982771.jpg';
-import squatRackImg from '../assets/images/exercise_squat_rack_1794677983827.jpg';
-import dumbbellCurlsImg from '../assets/images/exercise_dumbbell_curls_1794677983791.jpg';
 import { Exercise } from '../types/workout';
+
+const benchPressImg = '/assets/images/exercise_bench_press_1794677983202.jpg';
+const latPulldownImg = '/assets/images/exercise_lat_pulldown_1794677982771.jpg';
+const squatRackImg = '/assets/images/exercise_squat_rack_1794677983827.jpg';
+const dumbbellCurlsImg = '/assets/images/exercise_dumbbell_curls_1794677983791.jpg';
 
 export const DEFAULT_EXERCISES: Exercise[] = [
   {

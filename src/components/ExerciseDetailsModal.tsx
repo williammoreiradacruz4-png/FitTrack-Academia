@@ -6,7 +6,9 @@ import {
   formatCardioMinutes,
   isTimeBasedExercise,
 } from '../types/workout';
-import { getVideoBlob, parseVideoUrl } from '../utils/videoStorage';
+import { parseVideoUrl } from '../utils/videoStorage';
+import { resolveExerciseVideoPlayableUrl } from '../utils/fittrackStore';
+import { resolveExerciseImageUrl } from '../utils/imageCompression';
 import { resolveExerciseMuscle } from '../utils/muscleOrganization';
 import { MascotMuscleMap, highlightMascotMuscle } from './MascotMuscleMap';
 
@@ -30,39 +32,78 @@ export function ExerciseDetailsModal({
   const [activeTab, setActiveTab] = useState<DetailTab>('written');
   const [localVideoObjectUrl, setLocalVideoObjectUrl] = useState<string | null>(null);
   const [videoLoading, setVideoLoading] = useState(false);
+  const [videoLoadProgress, setVideoLoadProgress] = useState<number | null>(null);
+  const [videoStatus, setVideoStatus] = useState<'none' | 'ok' | 'missing_local_only' | 'error'>('none');
+  const [videoPlaybackError, setVideoPlaybackError] = useState(false);
   const [imgError, setImgError] = useState(false);
+
+  const resolvedImageUrl = resolveExerciseImageUrl(exercise?.imageUrl);
 
   useEffect(() => {
     setImgError(false);
-  }, [exercise?.imageUrl]);
+  }, [resolvedImageUrl]);
 
   useEffect(() => {
     if (!exercise) return;
     setActiveTab('written');
+    setVideoPlaybackError(false);
+    setVideoStatus('none');
+    setVideoLoadProgress(null);
   }, [exercise?.id]);
 
   useEffect(() => {
-    if (!exercise?.videoFileId) {
+    const hasUploadedRef = Boolean(exercise?.videoFileId || exercise?.videoDataUrl);
+    if (!exercise || !hasUploadedRef) {
       setLocalVideoObjectUrl(null);
+      setVideoLoading(false);
+      setVideoStatus('none');
+      setVideoLoadProgress(null);
+      return;
+    }
+
+    if (activeTab !== 'video') {
       return;
     }
 
     let cancelled = false;
-    let createdUrl: string | null = null;
+    let createdObjectUrl: string | null = null;
     setVideoLoading(true);
+    setVideoPlaybackError(false);
+    setVideoLoadProgress(null);
 
-    getVideoBlob(exercise.videoFileId)
-      .then((blob) => {
-        if (cancelled) return;
-        if (blob) {
-          createdUrl = URL.createObjectURL(blob);
-          setLocalVideoObjectUrl(createdUrl);
+    resolveExerciseVideoPlayableUrl(
+      {
+        videoFileId: exercise.videoFileId,
+        videoDataUrl: exercise.videoDataUrl,
+        videoChunkCount: exercise.videoChunkCount,
+        videoMimeType: exercise.videoMimeType,
+      },
+      (pct) => {
+        if (!cancelled) setVideoLoadProgress(pct);
+      }
+    )
+      .then((res) => {
+        if (cancelled) {
+          if (res.objectUrl?.startsWith('blob:')) {
+            URL.revokeObjectURL(res.objectUrl);
+          }
+          return;
+        }
+        setVideoStatus(res.status);
+        if (res.objectUrl) {
+          if (res.objectUrl.startsWith('blob:')) {
+            createdObjectUrl = res.objectUrl;
+          }
+          setLocalVideoObjectUrl(res.objectUrl);
         } else {
           setLocalVideoObjectUrl(null);
         }
       })
       .catch(() => {
-        if (!cancelled) setLocalVideoObjectUrl(null);
+        if (!cancelled) {
+          setLocalVideoObjectUrl(null);
+          setVideoStatus('error');
+        }
       })
       .finally(() => {
         if (!cancelled) setVideoLoading(false);
@@ -70,11 +111,18 @@ export function ExerciseDetailsModal({
 
     return () => {
       cancelled = true;
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [exercise?.videoFileId]);
+  }, [
+    exercise?.id,
+    exercise?.videoFileId,
+    exercise?.videoDataUrl,
+    exercise?.videoChunkCount,
+    exercise?.videoMimeType,
+    activeTab,
+  ]);
 
   useEffect(() => {
     if (!exercise) return;
@@ -125,13 +173,13 @@ export function ExerciseDetailsModal({
         {/* Header Info */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
-            {exercise.imageUrl && !imgError && (
+            {resolvedImageUrl && !imgError && (
               <div className="w-16 h-16 rounded-xl overflow-hidden border border-zinc-700 bg-[#0b0c0e] shrink-0">
                 <img
-                  key={exercise.imageUrl}
-                  src={exercise.imageUrl}
+                  key={resolvedImageUrl}
+                  src={resolvedImageUrl}
                   alt={exercise.name}
-                  referrerPolicy={exercise.imageUrl.startsWith('data:') ? undefined : 'no-referrer'}
+                  referrerPolicy={resolvedImageUrl.startsWith('data:') ? undefined : 'no-referrer'}
                   onError={() => setImgError(true)}
                   className="w-full h-full object-cover"
                 />
@@ -295,10 +343,22 @@ export function ExerciseDetailsModal({
           ) : (
             <div className="bg-[#0b0c0e] border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-3">
               {videoLoading ? (
-                <div className="aspect-video rounded-xl bg-zinc-900 flex items-center justify-center text-xs text-zinc-400">
-                  Carregando vídeo explicativo...
+                <div className="aspect-video rounded-xl bg-zinc-900 flex flex-col items-center justify-center gap-2.5 px-6 text-xs text-zinc-300">
+                  <span>
+                    {videoLoadProgress !== null
+                      ? `Carregando vídeo explicativo (${videoLoadProgress}%)...`
+                      : 'Carregando vídeo explicativo...'}
+                  </span>
+                  {videoLoadProgress !== null && (
+                    <div className="w-full max-w-[220px] h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                      <div
+                        className="h-full bg-orange-500 transition-all duration-150"
+                        style={{ width: `${videoLoadProgress}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
-              ) : hasAnyVideo ? (
+              ) : hasAnyVideo && !videoPlaybackError ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
                     <span className="font-semibold text-orange-400">
@@ -322,6 +382,8 @@ export function ExerciseDetailsModal({
                       src={localVideoObjectUrl}
                       controls
                       playsInline
+                      preload="metadata"
+                      onError={() => setVideoPlaybackError(true)}
                       className="w-full aspect-video rounded-xl bg-black border border-zinc-800"
                     />
                   ) : parsedExternalVideo?.kind === 'iframe' ? (
@@ -337,6 +399,8 @@ export function ExerciseDetailsModal({
                       src={parsedExternalVideo.src}
                       controls
                       playsInline
+                      preload="metadata"
+                      onError={() => setVideoPlaybackError(true)}
                       className="w-full aspect-video rounded-xl bg-black border border-zinc-800"
                     />
                   ) : parsedExternalVideo ? (
@@ -363,12 +427,26 @@ export function ExerciseDetailsModal({
                     <Video className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <p className="text-sm font-medium text-zinc-200">
-                    Nenhum vídeo explicativo adicionado.
+                    {videoPlaybackError
+                      ? 'Não foi possível reproduzir este formato de vídeo neste aparelho.'
+                      : videoStatus === 'missing_local_only'
+                        ? 'Vídeo salvo apenas no computador de origem.'
+                        : videoStatus === 'error'
+                          ? 'Falha ao carregar o vídeo da nuvem.'
+                          : 'Nenhum vídeo explicativo adicionado.'}
                   </p>
                   <p className="text-xs text-zinc-400 mt-1 max-w-sm mx-auto">
-                    {isProfessor
-                      ? 'Você pode enviar um vídeo de até 50 min ou colar o link na edição do exercício.'
-                      : 'O professor ainda não anexou um vídeo explicativo para este exercício.'}
+                    {videoPlaybackError
+                      ? 'Peça ao professor para reenviar o vídeo em MP4 ou colar um link do YouTube, Vimeo ou Google Drive.'
+                      : videoStatus === 'missing_local_only'
+                        ? isProfessor
+                          ? 'Este vídeo foi enviado antes da sincronização na nuvem. Edite o exercício e reenvie o vídeo (ou cole um link do YouTube/Vimeo/Drive) para ele abrir em todos os celulares.'
+                          : 'Peça ao professor para reenviar este vídeo ou adicionar um link do YouTube para liberar no celular.'
+                        : videoStatus === 'error'
+                          ? 'Verifique sua conexão com a internet e tente abrir esta aba novamente.'
+                          : isProfessor
+                            ? 'Você pode enviar um vídeo (sincronizado na nuvem para todos os celulares) ou colar o link na edição do exercício.'
+                            : 'O professor ainda não anexou um vídeo explicativo para este exercício.'}
                   </p>
                   {isProfessor && (
                     <button
@@ -379,7 +457,9 @@ export function ExerciseDetailsModal({
                       }}
                       className="mt-4 min-h-[44px] px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 text-xs font-bold transition-colors cursor-pointer"
                     >
-                      Adicionar vídeo (Professor)
+                      {videoStatus === 'missing_local_only' || videoPlaybackError
+                        ? 'Reenviar vídeo (Professor)'
+                        : 'Adicionar vídeo (Professor)'}
                     </button>
                   )}
                 </div>

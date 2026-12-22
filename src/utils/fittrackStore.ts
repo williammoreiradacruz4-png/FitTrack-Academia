@@ -16,6 +16,7 @@ import { db, logFirestoreError, OperationType } from '../lib/firebase';
 import {
   Academy,
   AcademyBanner,
+  EXERCISE_VIDEO_CHUNK_CODE,
   Exercise,
   ExerciseMuscle,
   GALLERY_GYM_CODE,
@@ -40,6 +41,7 @@ import {
   getCachedSystemTrackBlob,
   saveCachedSystemTrackBlob,
 } from './audioPlaylistStorage';
+import { getVideoBlob, saveVideoBlob } from './videoStorage';
 
 function sanitizeForFirestore<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -749,7 +751,13 @@ export function buildImportedGalleryExercise(
     notes: galEx.notes,
     executionInstructions: galEx.executionInstructions,
     videoUrl: galEx.videoUrl,
+    videoFileId: galEx.videoFileId,
+    videoFileName: galEx.videoFileName,
     videoDurationLabel: galEx.videoDurationLabel,
+    videoDataUrl: galEx.videoDataUrl,
+    videoChunkCount: galEx.videoChunkCount,
+    videoMimeType: galEx.videoMimeType,
+    videoSizeBytes: galEx.videoSizeBytes,
     isConjugated: galEx.isConjugated,
     gymCode: cleanCode,
     updatedAt: nowIso,
@@ -1733,6 +1741,222 @@ export async function resolveSystemPlaylistTrackPlayableSource(
   }
 
   return { objectUrl: null, fallbackUrl: null };
+}
+
+/* ==================== fittrack_library (Vídeos Explicativos de Exercícios) ==================== */
+
+export async function saveExerciseVideoToCloud(
+  videoId: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<{
+  syncedToCloud: boolean;
+  videoFileId?: string;
+  videoDataUrl?: string;
+  videoChunkCount?: number;
+  videoMimeType?: string;
+  videoSizeBytes?: number;
+  error?: string;
+}> {
+  if (isBrowserOffline()) {
+    return {
+      syncedToCloud: false,
+      error: 'Você está offline. Conecte-se à internet para enviar o vídeo para todos os dispositivos.',
+    };
+  }
+  if (file.size > MAX_SYSTEM_MEDIA_FILE_BYTES) {
+    return {
+      syncedToCloud: false,
+      error:
+        'Vídeo maior que 100 MB. Comprima o arquivo ou cole um link do YouTube, Vimeo ou Google Drive.',
+    };
+  }
+
+  try {
+    onProgress?.(4);
+    const mimeType = inferMediaMimeType(file, 'video');
+    const nowIso = new Date().toISOString();
+
+    // Cache locally on the uploader's device for instant playback
+    await saveVideoBlob(videoId, file).catch(() => undefined);
+
+    // Small video fits directly inside the exercise document
+    if (file.size <= SYSTEM_MEDIA_RAW_CHUNK_BYTES) {
+      onProgress?.(55);
+      const buf = await file.arrayBuffer();
+      const base64 = uint8ToBase64(new Uint8Array(buf));
+      onProgress?.(100);
+      return {
+        syncedToCloud: true,
+        videoFileId: videoId,
+        videoDataUrl: `data:${mimeType};base64,${base64}`,
+        videoChunkCount: 0,
+        videoMimeType: mimeType,
+        videoSizeBytes: file.size,
+      };
+    }
+
+    // Upload larger videos in memory-safe 450 KB binary chunks to Firestore
+    const totalChunks = Math.ceil(file.size / SYSTEM_MEDIA_RAW_CHUNK_BYTES);
+    const CONCURRENCY = 4;
+    let completed = 0;
+
+    for (let startIdx = 0; startIdx < totalChunks; startIdx += CONCURRENCY) {
+      const batchIndices: number[] = [];
+      for (
+        let idx = startIdx;
+        idx < Math.min(totalChunks, startIdx + CONCURRENCY);
+        idx++
+      ) {
+        batchIndices.push(idx);
+      }
+
+      await Promise.all(
+        batchIndices.map(async (i) => {
+          const byteStart = i * SYSTEM_MEDIA_RAW_CHUNK_BYTES;
+          const byteEnd = Math.min(
+            file.size,
+            byteStart + SYSTEM_MEDIA_RAW_CHUNK_BYTES
+          );
+          const sliceBuf = await file.slice(byteStart, byteEnd).arrayBuffer();
+          const sliceBase64 = uint8ToBase64(new Uint8Array(sliceBuf));
+          const chunkDocId = getLibraryDocId(
+            EXERCISE_VIDEO_CHUNK_CODE,
+            `${videoId}_${i}`
+          );
+          await setDoc(doc(db, 'fittrack_library', chunkDocId), {
+            id: `${videoId}_${i}`,
+            parentId: videoId,
+            chunkIndex: i,
+            data: sliceBase64,
+            gymCode: EXERCISE_VIDEO_CHUNK_CODE,
+            updatedAt: nowIso,
+          });
+          completed++;
+          onProgress?.(
+            Math.min(98, Math.round((completed / totalChunks) * 92) + 4)
+          );
+        })
+      );
+    }
+
+    onProgress?.(100);
+    return {
+      syncedToCloud: true,
+      videoFileId: videoId,
+      videoChunkCount: totalChunks,
+      videoMimeType: mimeType,
+      videoSizeBytes: file.size,
+    };
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, 'fittrack_library');
+    return {
+      syncedToCloud: false,
+      error:
+        'Não foi possível enviar o vídeo para o Firebase. Tente um arquivo menor ou use um link do YouTube, Vimeo ou Google Drive.',
+    };
+  }
+}
+
+export async function resolveExerciseVideoPlayableUrl(
+  exercise: Pick<
+    Exercise,
+    'videoFileId' | 'videoDataUrl' | 'videoChunkCount' | 'videoMimeType'
+  >,
+  onProgress?: (percent: number) => void
+): Promise<{
+  objectUrl: string | null;
+  status: 'ok' | 'missing_local_only' | 'error' | 'none';
+}> {
+  if (!exercise.videoFileId && !exercise.videoDataUrl) {
+    return { objectUrl: null, status: 'none' };
+  }
+
+  // 1. Check local IndexedDB cache first (instant & offline)
+  if (exercise.videoFileId) {
+    try {
+      const cached = await getVideoBlob(exercise.videoFileId);
+      if (cached) {
+        return { objectUrl: URL.createObjectURL(cached), status: 'ok' };
+      }
+    } catch {
+      // Proceed to cloud fallback
+    }
+  }
+
+  // 2. Inline data URL stored directly on the exercise
+  if (exercise.videoDataUrl && exercise.videoDataUrl.startsWith('data:')) {
+    try {
+      const resp = await fetch(exercise.videoDataUrl);
+      const blob = await resp.blob();
+      if (exercise.videoFileId) {
+        await saveVideoBlob(exercise.videoFileId, blob).catch(() => undefined);
+      }
+      return { objectUrl: URL.createObjectURL(blob), status: 'ok' };
+    } catch {
+      return { objectUrl: exercise.videoDataUrl, status: 'ok' };
+    }
+  }
+
+  // 3. Chunked video stored in Firestore (works across PC and mobile)
+  if (exercise.videoFileId && exercise.videoChunkCount && exercise.videoChunkCount > 0) {
+    if (isBrowserOffline()) {
+      return { objectUrl: null, status: 'error' };
+    }
+    try {
+      const totalChunks = exercise.videoChunkCount;
+      const CONCURRENCY = 5;
+      const chunkStrings: string[] = new Array(totalChunks).fill('');
+      let loaded = 0;
+      onProgress?.(5);
+
+      for (let start = 0; start < totalChunks; start += CONCURRENCY) {
+        const end = Math.min(totalChunks, start + CONCURRENCY);
+        const indices = Array.from({ length: end - start }, (_, k) => start + k);
+        await Promise.all(
+          indices.map(async (i) => {
+            const chunkDocId = getLibraryDocId(
+              EXERCISE_VIDEO_CHUNK_CODE,
+              `${exercise.videoFileId}_${i}`
+            );
+            const snap = await getDoc(doc(db, 'fittrack_library', chunkDocId));
+            if (!snap.exists()) {
+              throw new Error(`Video chunk ${i} missing`);
+            }
+            const chunkData = snap.data() as { data?: string };
+            chunkStrings[i] = chunkData.data ?? '';
+            loaded++;
+            onProgress?.(Math.min(98, Math.round((loaded / totalChunks) * 92) + 5));
+          })
+        );
+      }
+
+      const mime = exercise.videoMimeType || 'video/mp4';
+      const allAligned = chunkStrings.every(
+        (s, idx) => idx === chunkStrings.length - 1 || s.length % 4 === 0
+      );
+      const blob = allAligned
+        ? new Blob(
+            chunkStrings.map((s) => base64ToUint8(s)),
+            { type: mime }
+          )
+        : new Blob([base64ToUint8(chunkStrings.join(''))], { type: mime });
+
+      await saveVideoBlob(exercise.videoFileId, blob).catch(() => undefined);
+      onProgress?.(100);
+      return { objectUrl: URL.createObjectURL(blob), status: 'ok' };
+    } catch (error) {
+      logFirestoreError(
+        error,
+        OperationType.GET,
+        `fittrack_library/${exercise.videoFileId}`
+      );
+      return { objectUrl: null, status: 'error' };
+    }
+  }
+
+  // 4. Legacy videoFileId uploaded before cloud sync (exists only on the original device)
+  return { objectUrl: null, status: 'missing_local_only' };
 }
 
 /* ==================== fittrack_library (Banners & Promoções da Academia) ==================== */

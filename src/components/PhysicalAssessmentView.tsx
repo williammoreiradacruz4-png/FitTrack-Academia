@@ -46,7 +46,7 @@ import {
   normalizeCpf,
   sortExercisesAlphabetically,
 } from '../types/workout';
-import { compressImageFile } from '../utils/imageCompression';
+import { compressImageFile, resolveExerciseImageUrl } from '../utils/imageCompression';
 import {
   deleteAssessmentRecord,
   fetchAssessmentsByAcademy,
@@ -120,6 +120,42 @@ const DEVIATION_ITEMS: Array<{ key: keyof PostureDeviations; label: string }> = 
   { key: 'roundedShoulders', label: 'Ombros protusos' },
   { key: 'kneeValgusVarus', label: 'Joelhos valgos/varos' },
 ];
+
+function LibraryExerciseThumb({
+  imageUrl,
+  name,
+}: {
+  imageUrl?: string;
+  name: string;
+}) {
+  const [imgError, setImgError] = useState(false);
+  const resolvedUrl = resolveExerciseImageUrl(imageUrl);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [resolvedUrl]);
+
+  if (resolvedUrl && !imgError) {
+    return (
+      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden border border-zinc-700 bg-[#14161a] shrink-0">
+        <img
+          key={resolvedUrl}
+          src={resolvedUrl}
+          alt={name}
+          referrerPolicy={resolvedUrl.startsWith('data:') ? undefined : 'no-referrer'}
+          onError={() => setImgError(true)}
+          className="w-full h-full object-cover"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl border border-zinc-800 bg-[#14161a] flex items-center justify-center text-zinc-600 shrink-0">
+      <Dumbbell className="w-5 h-5" aria-hidden="true" />
+    </div>
+  );
+}
 
 export function PhysicalAssessmentView({
   academyCode,
@@ -2397,8 +2433,13 @@ export function PhysicalAssessmentView({
                         )}
                       </span>
 
+                      <LibraryExerciseThumb
+                        imageUrl={ex.imageUrl}
+                        name={ex.name}
+                      />
+
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
                           <span className="font-semibold text-orange-400">
                             {ex.muscle}
                           </span>
@@ -2416,6 +2457,12 @@ export function PhysicalAssessmentView({
                                 <span className="font-mono">{ex.setsReps}</span>
                               </>
                             )
+                          )}
+                          {(ex.videoUrl || ex.videoFileId || ex.videoDataUrl) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-zinc-300 font-medium">Vídeo</span>
+                            </>
                           )}
                         </div>
                         <p className="text-sm font-semibold text-zinc-100 truncate">

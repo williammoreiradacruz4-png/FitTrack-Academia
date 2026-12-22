@@ -137,3 +137,25 @@ export function compressBannerFile(
     reader.readAsDataURL(file);
   });
 }
+
+const DEFAULT_IMAGE_BASENAMES = [
+  'exercise_bench_press_1794677983202',
+  'exercise_dumbbell_curls_1794677983791',
+  'exercise_lat_pulldown_1794677982771',
+  'exercise_squat_rack_1794677983827',
+];
+
+export function resolveExerciseImageUrl(rawUrl?: string): string | undefined {
+  if (!rawUrl) return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+  for (const base of DEFAULT_IMAGE_BASENAMES) {
+    if (trimmed.includes(base)) {
+      return `/assets/images/${base}.jpg`;
+    }
+  }
+  return trimmed;
+}

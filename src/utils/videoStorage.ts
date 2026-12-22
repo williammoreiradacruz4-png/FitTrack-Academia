@@ -111,6 +111,8 @@ export function parseVideoUrl(rawUrl: string): ParsedVideoSource | null {
         videoId = url.pathname.split('/')[2] ?? '';
       } else if (url.pathname.startsWith('/embed/')) {
         videoId = url.pathname.split('/')[2] ?? '';
+      } else if (url.pathname.startsWith('/live/')) {
+        videoId = url.pathname.split('/')[2] ?? '';
       } else {
         videoId = url.searchParams.get('v') ?? '';
       }
@@ -136,16 +138,18 @@ export function parseVideoUrl(rawUrl: string): ParsedVideoSource | null {
     // Google Drive
     if (host.includes('drive.google.com')) {
       const match = url.pathname.match(/\/file\/d\/([^/]+)/);
-      if (match?.[1]) {
+      const idParam = url.searchParams.get('id');
+      const fileId = match?.[1] || idParam;
+      if (fileId) {
         return {
           kind: 'iframe',
-          src: `https://drive.google.com/file/d/${match[1]}/preview`,
+          src: `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview`,
         };
       }
     }
 
     // Direct video files
-    if (/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(url.pathname)) {
+    if (/\.(mp4|m4v|webm|ogg|mov)(\?.*)?$/i.test(url.pathname)) {
       return {
         kind: 'video',
         src: trimmed,

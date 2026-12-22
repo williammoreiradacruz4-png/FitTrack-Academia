@@ -61,6 +61,10 @@ export interface Exercise {
   videoFileId?: string;
   videoFileName?: string;
   videoDurationLabel?: string;
+  videoDataUrl?: string;
+  videoChunkCount?: number;
+  videoMimeType?: string;
+  videoSizeBytes?: number;
   days?: DayOfWeek[];
   isConjugated?: boolean;
   gymCode?: string;
@@ -332,6 +336,7 @@ export interface StudentWorkoutRecord {
 }
 
 export const GALLERY_GYM_CODE = 'FITTRACK-GALERIA';
+export const EXERCISE_VIDEO_CHUNK_CODE = 'FITTRACK-EXERCISE-VIDEO-CHUNK';
 export const SYSTEM_PLAYLIST_GYM_CODE = 'FITTRACK-PLAYLIST';
 export const SYSTEM_PLAYLIST_CHUNK_CODE = 'FITTRACK-PLAYLIST-CHUNK';
 

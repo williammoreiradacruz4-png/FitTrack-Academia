@@ -10,6 +10,7 @@ import {
   sortExercisesAnatomically,
   withAutoDetectedMuscle,
 } from '../utils/muscleOrganization';
+import { resolveExerciseImageUrl } from '../utils/imageCompression';
 
 interface GalleryImagePickerModalProps {
   isOpen: boolean;
@@ -205,7 +206,7 @@ export function GalleryImagePickerModal({
                   >
                     <div className="relative aspect-square w-full bg-[#14161a] overflow-hidden">
                       <img
-                        src={item.imageUrl}
+                        src={resolveExerciseImageUrl(item.imageUrl)}
                         alt={item.name}
                         referrerPolicy={
                           item.imageUrl?.startsWith('data:') ? undefined : 'no-referrer'
