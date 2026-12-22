@@ -48,16 +48,19 @@ import {
 } from '../types/workout';
 import { compressImageFile, resolveExerciseImageUrl } from '../utils/imageCompression';
 import {
+  DEFAULT_ASSESSMENTS_PAGE_LIMIT,
+  DEFAULT_STUDENTS_PAGE_LIMIT,
   deleteAssessmentRecord,
   fetchAssessmentsByAcademy,
+  fetchAssessmentsByStudentCpf,
   fetchStudentProfileByCpf,
   fetchStudentWorkoutByCpf,
   fetchStudentsByAcademy,
+  fetchWorkoutStatusByGym,
   saveAssessmentRecord,
   saveStudentWorkout,
   subscribeAssessmentsByGym,
   subscribeStudentsByGym,
-  subscribeWorkoutStatusByGym,
 } from '../utils/fittrackStore';
 import { AssessmentEvolutionSection } from './AssessmentEvolutionSection';
 
@@ -268,38 +271,82 @@ export function PhysicalAssessmentView({
   const [workoutErrorMsg, setWorkoutErrorMsg] = useState('');
   const [fullBodyAppliedMsg, setFullBodyAppliedMsg] = useState('');
 
+  // Pagination & Roster Filter (for large academies with 1,000+ students)
+  const [studentListLimit, setStudentListLimit] = useState(
+    DEFAULT_STUDENTS_PAGE_LIMIT
+  );
+  const [assessmentListLimit, setAssessmentListLimit] = useState(
+    DEFAULT_ASSESSMENTS_PAGE_LIMIT
+  );
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [focusedStudentAssessments, setFocusedStudentAssessments] = useState<
+    PhysicalAssessment[]
+  >([]);
+
   // History Search
   const [historySearch, setHistorySearch] = useState('');
 
   const loadAcademyRosterAndAssessments = async () => {
-    const [students, history] = await Promise.all([
-      fetchStudentsByAcademy(academyCode),
-      fetchAssessmentsByAcademy(academyCode),
+    const [students, history, statusMap] = await Promise.all([
+      fetchStudentsByAcademy(academyCode, studentListLimit),
+      fetchAssessmentsByAcademy(academyCode, assessmentListLimit),
+      fetchWorkoutStatusByGym(academyCode, studentListLimit),
     ]);
     setRegisteredStudents(students);
     setAssessments(history);
+    setWorkoutStatusMap((prev) => ({ ...prev, ...statusMap }));
   };
 
   useEffect(() => {
-    const unsubStudents = subscribeStudentsByGym(academyCode, (students) => {
-      setRegisteredStudents(students);
-    });
-    const unsubAssessments = subscribeAssessmentsByGym(academyCode, (history) => {
-      setAssessments(history);
-    });
-    const unsubWorkouts = subscribeWorkoutStatusByGym(academyCode, (status) => {
-      setWorkoutStatusMap(status);
-    });
-
+    const unsubStudents = subscribeStudentsByGym(
+      academyCode,
+      (students) => {
+        setRegisteredStudents(students);
+      },
+      studentListLimit
+    );
     return () => {
       unsubStudents();
-      unsubAssessments();
-      unsubWorkouts();
     };
-  }, [academyCode]);
+  }, [academyCode, studentListLimit]);
+
+  useEffect(() => {
+    const unsubAssessments = subscribeAssessmentsByGym(
+      academyCode,
+      (history) => {
+        setAssessments(history);
+      },
+      assessmentListLimit
+    );
+    return () => {
+      unsubAssessments();
+    };
+  }, [academyCode, assessmentListLimit]);
+
+  // One-time bounded workout status fetch instead of continuous snapshot of all 1,000+ student workouts
+  useEffect(() => {
+    let cancelled = false;
+    void fetchWorkoutStatusByGym(academyCode, studentListLimit).then((status) => {
+      if (!cancelled) {
+        setWorkoutStatusMap((prev) => ({ ...prev, ...status }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [academyCode, studentListLimit]);
 
   const syncDraftsFromExistingWorkout = async (cpfDigits: string) => {
-    const existing = await fetchStudentWorkoutByCpf(cpfDigits, academyCode);
+    const [existing, studentAvList] = await Promise.all([
+      fetchStudentWorkoutByCpf(cpfDigits, academyCode),
+      fetchAssessmentsByStudentCpf(cpfDigits),
+    ]);
+    setFocusedStudentAssessments(studentAvList);
+    setWorkoutStatusMap((prev) => ({
+      ...prev,
+      [cpfDigits]: Boolean(existing && existing.exercises.length > 0),
+    }));
+
     const nextDrafts: Record<string, SelectedWorkoutDraft> = {};
 
     libraryExercises.forEach((libEx) => {
@@ -342,9 +389,11 @@ export function PhysicalAssessmentView({
     setBiologicalSex(profile.biologicalSex);
     setStudentPhone(profile.phone ?? '');
     if (profile.goal) setGoal(profile.goal);
-    const prevAssessment = assessments.find(
-      (a) => normalizeCpf(a.studentCpf ?? '') === profile.cpf
-    );
+    const prevAssessment =
+      focusedStudentAssessments.find(
+        (a) => normalizeCpf(a.studentCpf ?? '') === profile.cpf
+      ) ??
+      assessments.find((a) => normalizeCpf(a.studentCpf ?? '') === profile.cpf);
     if (prevAssessment?.weeklyFrequency) {
       setWeeklyFrequency(prevAssessment.weeklyFrequency);
     }
@@ -486,10 +535,34 @@ export function PhysicalAssessmentView({
   const selectedStudentAssessments = useMemo(() => {
     const targetCpf = foundStudent?.cpf ?? normalizeCpf(cpfSearchInput);
     if (targetCpf.length !== 11) return [];
-    return assessments.filter(
-      (a) => normalizeCpf(a.studentCpf ?? '') === targetCpf
+    const byId = new Map<string, PhysicalAssessment>();
+    assessments.forEach((a) => {
+      if (normalizeCpf(a.studentCpf ?? '') === targetCpf) {
+        byId.set(a.id, a);
+      }
+    });
+    focusedStudentAssessments.forEach((a) => {
+      if (normalizeCpf(a.studentCpf ?? '') === targetCpf) {
+        byId.set(a.id, a);
+      }
+    });
+    return Array.from(byId.values()).sort((a, b) => {
+      const dateCmp = (b.date ?? '').localeCompare(a.date ?? '');
+      return dateCmp !== 0 ? dateCmp : b.id.localeCompare(a.id);
+    });
+  }, [assessments, focusedStudentAssessments, foundStudent, cpfSearchInput]);
+
+  const filteredRosterStudents = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    const digits = normalizeCpf(rosterSearch);
+    if (!q) return registeredStudents;
+    return registeredStudents.filter(
+      (st) =>
+        st.name.toLowerCase().includes(q) ||
+        st.phone.toLowerCase().includes(q) ||
+        (digits.length >= 3 && st.cpf.includes(digits))
     );
-  }, [assessments, foundStudent, cpfSearchInput]);
+  }, [registeredStudents, rosterSearch]);
 
   const activeLookupCpf = foundStudent?.cpf ?? normalizeCpf(cpfSearchInput);
   const hasSavedAssessmentForStudent =
@@ -717,12 +790,17 @@ export function PhysicalAssessmentView({
       return;
     }
 
+    setFocusedStudentAssessments((prev) => [
+      newItem,
+      ...prev.filter((a) => a.id !== newItem.id),
+    ]);
     resetClinicalMeasurementFields();
     setSavedNotice('Avaliação sincronizada no Firebase');
     window.setTimeout(() => setSavedNotice(''), 3500);
   };
 
   const handleDeleteAssessment = async (id: string) => {
+    setFocusedStudentAssessments((prev) => prev.filter((a) => a.id !== id));
     await deleteAssessmentRecord(id);
   };
 
@@ -1026,74 +1104,124 @@ export function PhysicalAssessmentView({
         </div>
 
         {/* Registered Students Roster scoped to this Academy/Personal */}
-        <div className="space-y-2 pt-2 border-t border-zinc-800/80">
-          <div className="flex items-center justify-between text-xs text-zinc-400">
+        <div className="space-y-2.5 pt-2 border-t border-zinc-800/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
             <span>
               Alunos vinculados a <strong className="text-zinc-200">{academyName}</strong> ({academyCode})
             </span>
-            <span className="font-mono tabular-nums">{registeredStudents.length}</span>
+            <span className="font-mono tabular-nums">
+              {filteredRosterStudents.length}
+              {registeredStudents.length >= studentListLimit ? '+' : ''}
+            </span>
           </div>
 
-          {registeredStudents.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[240px] overflow-y-auto pr-1">
-              {registeredStudents.map((st) => {
-                const isSelected = foundStudent?.cpf === st.cpf;
-                const latestAv = latestAssessmentByCpf[st.cpf];
-                const hasActiveWorkout = Boolean(workoutStatusMap[st.cpf] && latestAv);
-                const reeval = getReassessmentStatus(latestAv?.nextReassessmentDate);
+          {registeredStudents.length > 10 && (
+            <div className="relative">
+              <Search
+                className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={rosterSearch}
+                onChange={(e) => setRosterSearch(e.target.value)}
+                placeholder="Filtrar lista carregada por nome ou CPF..."
+                aria-label="Filtrar lista de alunos"
+                className="w-full min-h-[38px] pl-9 pr-9 py-1.5 rounded-xl bg-[#0b0c0e] border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-purple-500"
+              />
+              {rosterSearch && (
+                <button
+                  type="button"
+                  onClick={() => setRosterSearch('')}
+                  aria-label="Limpar filtro de alunos"
+                  className="min-w-[38px] min-h-[38px] absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
 
-                return (
-                  <button
-                    key={st.cpf}
-                    type="button"
-                    onClick={() => void applyStudentProfile(st)}
-                    className={`min-h-[56px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-purple-600/20 border-purple-500 text-zinc-100'
-                        : 'bg-[#0b0c0e] border-zinc-800 hover:border-purple-500/50 text-zinc-200'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">{st.name}</p>
-                      <p className="text-xs font-mono tabular-nums text-zinc-400 truncate">
-                        {st.formattedCpf} · {st.age} anos · {st.phone}
-                      </p>
-                      {latestAv?.nextReassessmentDate && (
-                        <p
-                          className={`text-[11px] font-medium mt-0.5 flex items-center gap-1 ${
-                            reeval.status === 'overdue'
-                              ? 'text-rose-400'
-                              : reeval.status === 'soon'
-                                ? 'text-amber-400'
-                                : 'text-zinc-400'
-                          }`}
-                        >
-                          {(reeval.status === 'overdue' || reeval.status === 'soon') && (
-                            <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          )}
-                          <span>{reeval.label}</span>
-                        </p>
-                      )}
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                        hasActiveWorkout
-                          ? 'text-orange-400'
-                          : latestAv
-                            ? 'text-purple-300'
-                            : 'text-amber-400'
+          {filteredRosterStudents.length > 0 ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[240px] overflow-y-auto pr-1">
+                {filteredRosterStudents.map((st) => {
+                  const isSelected = foundStudent?.cpf === st.cpf;
+                  const latestAv = latestAssessmentByCpf[st.cpf];
+                  const hasActiveWorkout = Boolean(workoutStatusMap[st.cpf] && latestAv);
+                  const reeval = getReassessmentStatus(latestAv?.nextReassessmentDate);
+
+                  return (
+                    <button
+                      key={st.cpf}
+                      type="button"
+                      onClick={() => void applyStudentProfile(st)}
+                      className={`min-h-[56px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-purple-600/20 border-purple-500 text-zinc-100'
+                          : 'bg-[#0b0c0e] border-zinc-800 hover:border-purple-500/50 text-zinc-200'
                       }`}
                     >
-                      {hasActiveWorkout
-                        ? 'Treino ativo'
-                        : latestAv
-                          ? 'Avaliado · Aguardando treino'
-                          : 'Aguardando avaliação'}
-                    </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold truncate">{st.name}</p>
+                        <p className="text-xs font-mono tabular-nums text-zinc-400 truncate">
+                          {st.formattedCpf} · {st.age} anos · {st.phone}
+                        </p>
+                        {latestAv?.nextReassessmentDate && (
+                          <p
+                            className={`text-[11px] font-medium mt-0.5 flex items-center gap-1 ${
+                              reeval.status === 'overdue'
+                                ? 'text-rose-400'
+                                : reeval.status === 'soon'
+                                  ? 'text-amber-400'
+                                  : 'text-zinc-400'
+                            }`}
+                          >
+                            {(reeval.status === 'overdue' || reeval.status === 'soon') && (
+                              <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{reeval.label}</span>
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                          hasActiveWorkout
+                            ? 'text-orange-400'
+                            : latestAv
+                              ? 'text-purple-300'
+                              : 'text-amber-400'
+                        }`}
+                      >
+                        {hasActiveWorkout
+                          ? 'Treino ativo'
+                          : latestAv
+                            ? 'Avaliado · Aguardando treino'
+                            : 'Aguardando avaliação'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {registeredStudents.length >= studentListLimit && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStudentListLimit((prev) => prev + DEFAULT_STUDENTS_PAGE_LIMIT)
+                    }
+                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#0b0c0e] border border-zinc-700 hover:border-purple-500/60 text-xs font-semibold text-zinc-200 hover:text-purple-300 transition-colors cursor-pointer"
+                  >
+                    Carregar mais alunos (+{DEFAULT_STUDENTS_PAGE_LIMIT})
                   </button>
-                );
-              })}
-            </div>
+                </div>
+              )}
+            </>
+          ) : registeredStudents.length > 0 ? (
+            <p className="text-xs text-zinc-400 bg-[#0b0c0e] border border-zinc-800/80 rounded-xl px-3.5 py-3">
+              Nenhum aluno encontrado na lista carregada para &ldquo;{rosterSearch}&rdquo;. Use a busca por CPF acima para localizar diretamente no Firebase.
+            </p>
           ) : (
             <p className="text-xs text-zinc-400 bg-[#0b0c0e] border border-zinc-800/80 rounded-xl px-3.5 py-3">
               Nenhum aluno vinculado ao código <span className="font-mono text-purple-300">{academyCode}</span> ainda. Compartilhe este código para que seus alunos criem suas contas.
@@ -2672,6 +2800,7 @@ export function PhysicalAssessmentView({
         </div>
 
         {filteredAssessments.length > 0 ? (
+          <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredAssessments.map((item) => {
               const bmi = calculateBMI(item.weightKg, item.heightCm);
@@ -2851,6 +2980,22 @@ export function PhysicalAssessmentView({
               );
             })}
           </div>
+          {assessments.length >= assessmentListLimit && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setAssessmentListLimit(
+                    (prev) => prev + DEFAULT_ASSESSMENTS_PAGE_LIMIT
+                  )
+                }
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#14161a] border border-zinc-700 hover:border-purple-500/60 text-xs font-semibold text-zinc-200 hover:text-purple-300 transition-colors cursor-pointer"
+              >
+                Carregar mais avaliações (+{DEFAULT_ASSESSMENTS_PAGE_LIMIT})
+              </button>
+            </div>
+          )}
+          </>
         ) : (
           <div className="bg-[#14161a] border border-zinc-800 rounded-2xl p-8 text-center">
             <div className="w-12 h-12 rounded-xl bg-[#0b0c0e] border border-zinc-800 flex items-center justify-center mx-auto mb-3 text-purple-400">

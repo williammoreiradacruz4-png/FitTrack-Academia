@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   setDoc,
@@ -299,35 +300,33 @@ export function subscribeStudentProfileByCpf(
   );
 }
 
+export const DEFAULT_STUDENTS_PAGE_LIMIT = 100;
+export const DEFAULT_ASSESSMENTS_PAGE_LIMIT = 80;
+
 export async function fetchStudentsByAcademy(
-  rawGymCode: string
+  rawGymCode: string,
+  maxResults = DEFAULT_STUDENTS_PAGE_LIMIT
 ): Promise<StudentProfile[]> {
   const cleanCode = normalizeAcademyCode(rawGymCode);
   if (!cleanCode || isBrowserOffline()) return [];
 
   try {
     const byCpf = new Map<string, StudentProfile>();
-    const [gymSnap, legacySnap] = await Promise.all([
-      getDocs(
-        query(collection(db, 'fittrack_users'), where('gymCode', '==', cleanCode))
-      ),
-      getDocs(
-        query(
-          collection(db, 'fittrack_users'),
-          where('academyCode', '==', cleanCode)
-        )
-      ),
-    ]);
+    const gymSnap = await getDocs(
+      query(
+        collection(db, 'fittrack_users'),
+        where('gymCode', '==', cleanCode),
+        limit(maxResults)
+      )
+    );
 
-    [gymSnap, legacySnap].forEach((snap) => {
-      snap.forEach((docSnap) => {
-        const normalized = normalizeUserRecord(
-          docSnap.data() as Partial<StudentProfile>
-        );
-        if (normalized.cpf.length === 11 && normalized.role !== 'prof') {
-          byCpf.set(normalized.cpf, normalized);
-        }
-      });
+    gymSnap.forEach((docSnap) => {
+      const normalized = normalizeUserRecord(
+        docSnap.data() as Partial<StudentProfile>
+      );
+      if (normalized.cpf.length === 11 && normalized.role !== 'prof') {
+        byCpf.set(normalized.cpf, normalized);
+      }
     });
 
     return Array.from(byCpf.values()).sort((a, b) =>
@@ -341,7 +340,8 @@ export async function fetchStudentsByAcademy(
 
 export function subscribeStudentsByGym(
   rawGymCode: string,
-  onUpdate: (students: StudentProfile[]) => void
+  onUpdate: (students: StudentProfile[]) => void,
+  maxResults = DEFAULT_STUDENTS_PAGE_LIMIT
 ): Unsubscribe {
   const cleanCode = normalizeAcademyCode(rawGymCode);
   if (!cleanCode) {
@@ -349,64 +349,31 @@ export function subscribeStudentsByGym(
     return () => undefined;
   }
 
-  const gymStudents = new Map<string, StudentProfile>();
-  const legacyStudents = new Map<string, StudentProfile>();
-
-  const emitMerged = () => {
-    const merged = new Map<string, StudentProfile>();
-    legacyStudents.forEach((val, key) => merged.set(key, val));
-    gymStudents.forEach((val, key) => merged.set(key, val));
-    const list = Array.from(merged.values()).sort((a, b) =>
-      (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
-    );
-    onUpdate(list);
-  };
-
-  const unsubGym = onSnapshot(
-    query(collection(db, 'fittrack_users'), where('gymCode', '==', cleanCode)),
-    (snap) => {
-      gymStudents.clear();
-      snap.forEach((docSnap) => {
-        const normalized = normalizeUserRecord(
-          docSnap.data() as Partial<StudentProfile>
-        );
-        if (normalized.cpf.length === 11 && normalized.role !== 'prof') {
-          gymStudents.set(normalized.cpf, normalized);
-        }
-      });
-      emitMerged();
-    },
-    (error) => {
-      logFirestoreError(error, OperationType.LIST, 'fittrack_users');
-    }
-  );
-
-  const unsubLegacy = onSnapshot(
+  return onSnapshot(
     query(
       collection(db, 'fittrack_users'),
-      where('academyCode', '==', cleanCode)
+      where('gymCode', '==', cleanCode),
+      limit(maxResults)
     ),
     (snap) => {
-      legacyStudents.clear();
+      const byCpf = new Map<string, StudentProfile>();
       snap.forEach((docSnap) => {
         const normalized = normalizeUserRecord(
           docSnap.data() as Partial<StudentProfile>
         );
         if (normalized.cpf.length === 11 && normalized.role !== 'prof') {
-          legacyStudents.set(normalized.cpf, normalized);
+          byCpf.set(normalized.cpf, normalized);
         }
       });
-      emitMerged();
+      const list = Array.from(byCpf.values()).sort((a, b) =>
+        (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
+      );
+      onUpdate(list);
     },
     (error) => {
       logFirestoreError(error, OperationType.LIST, 'fittrack_users');
     }
   );
-
-  return () => {
-    unsubGym();
-    unsubLegacy();
-  };
 }
 
 /* ==================== fittrack_library (Biblioteca de Exercícios) ==================== */
@@ -1381,9 +1348,42 @@ export function subscribeStudentWorkout(
   );
 }
 
+export async function fetchWorkoutStatusByGym(
+  rawGymCode: string,
+  maxResults = DEFAULT_STUDENTS_PAGE_LIMIT
+): Promise<Record<string, boolean>> {
+  const cleanCode = normalizeAcademyCode(rawGymCode);
+  if (!cleanCode || isBrowserOffline()) return {};
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'fittrack_student_workouts'),
+        where('gymCode', '==', cleanCode),
+        limit(maxResults)
+      )
+    );
+    const statusMap: Record<string, boolean> = {};
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<StudentWorkoutRecord>;
+      const cpf = normalizeCpf(data.cpf ?? docSnap.id);
+      if (cpf.length === 11) {
+        statusMap[cpf] = Boolean(
+          Array.isArray(data.exercises) && data.exercises.length > 0
+        );
+      }
+    });
+    return statusMap;
+  } catch (error) {
+    logFirestoreError(error, OperationType.LIST, 'fittrack_student_workouts');
+    return {};
+  }
+}
+
 export function subscribeWorkoutStatusByGym(
   rawGymCode: string,
-  onUpdate: (statusMap: Record<string, boolean>) => void
+  onUpdate: (statusMap: Record<string, boolean>) => void,
+  maxResults = DEFAULT_STUDENTS_PAGE_LIMIT
 ): Unsubscribe {
   const cleanCode = normalizeAcademyCode(rawGymCode);
   if (!cleanCode) {
@@ -1391,72 +1391,29 @@ export function subscribeWorkoutStatusByGym(
     return () => undefined;
   }
 
-  const gymStatus = new Map<string, boolean>();
-  const legacyStatus = new Map<string, boolean>();
-
-  const emitMerged = () => {
-    const merged: Record<string, boolean> = {};
-    legacyStatus.forEach((val, key) => {
-      merged[key] = val;
-    });
-    gymStatus.forEach((val, key) => {
-      merged[key] = val;
-    });
-    onUpdate(merged);
-  };
-
-  const unsubGym = onSnapshot(
+  return onSnapshot(
     query(
       collection(db, 'fittrack_student_workouts'),
-      where('gymCode', '==', cleanCode)
+      where('gymCode', '==', cleanCode),
+      limit(maxResults)
     ),
     (snap) => {
-      gymStatus.clear();
+      const merged: Record<string, boolean> = {};
       snap.forEach((docSnap) => {
         const data = docSnap.data() as Partial<StudentWorkoutRecord>;
         const cpf = normalizeCpf(data.cpf ?? docSnap.id);
         if (cpf.length === 11) {
-          gymStatus.set(
-            cpf,
-            Boolean(Array.isArray(data.exercises) && data.exercises.length > 0)
+          merged[cpf] = Boolean(
+            Array.isArray(data.exercises) && data.exercises.length > 0
           );
         }
       });
-      emitMerged();
+      onUpdate(merged);
     },
     (error) => {
       logFirestoreError(error, OperationType.LIST, 'fittrack_student_workouts');
     }
   );
-
-  const unsubLegacy = onSnapshot(
-    query(
-      collection(db, 'fittrack_student_workouts'),
-      where('academyCode', '==', cleanCode)
-    ),
-    (snap) => {
-      legacyStatus.clear();
-      snap.forEach((docSnap) => {
-        const data = docSnap.data() as Partial<StudentWorkoutRecord>;
-        const cpf = normalizeCpf(data.cpf ?? docSnap.id);
-        if (cpf.length === 11) {
-          legacyStatus.set(
-            cpf,
-            Boolean(Array.isArray(data.exercises) && data.exercises.length > 0)
-          );
-        }
-      });
-      emitMerged();
-    },
-    (error) => {
-      logFirestoreError(error, OperationType.LIST, 'fittrack_student_workouts');
-    }
-  );
-
-  return () => {
-    unsubGym();
-    unsubLegacy();
-  };
 }
 
 /* ==================== fittrack_assessments (Avaliações Físicas) ==================== */
@@ -1491,35 +1448,27 @@ export async function saveAssessmentRecord(
 }
 
 export async function fetchAssessmentsByAcademy(
-  rawGymCode: string
+  rawGymCode: string,
+  maxResults = DEFAULT_ASSESSMENTS_PAGE_LIMIT
 ): Promise<PhysicalAssessment[]> {
   const cleanCode = normalizeAcademyCode(rawGymCode);
   if (!cleanCode || isBrowserOffline()) return [];
 
   try {
     const byId = new Map<string, PhysicalAssessment>();
-    const [gymSnap, legacySnap] = await Promise.all([
-      getDocs(
-        query(
-          collection(db, 'fittrack_assessments'),
-          where('gymCode', '==', cleanCode)
-        )
-      ),
-      getDocs(
-        query(
-          collection(db, 'fittrack_assessments'),
-          where('academyCode', '==', cleanCode)
-        )
-      ),
-    ]);
+    const gymSnap = await getDocs(
+      query(
+        collection(db, 'fittrack_assessments'),
+        where('gymCode', '==', cleanCode),
+        limit(maxResults)
+      )
+    );
 
-    [gymSnap, legacySnap].forEach((snap) => {
-      snap.forEach((d) => {
-        const data = d.data() as PhysicalAssessment;
-        if (data && data.id) {
-          byId.set(data.id, data);
-        }
-      });
+    gymSnap.forEach((d) => {
+      const data = d.data() as PhysicalAssessment;
+      if (data && data.id) {
+        byId.set(data.id, data);
+      }
     });
 
     return Array.from(byId.values()).sort((a, b) => {
@@ -1534,7 +1483,8 @@ export async function fetchAssessmentsByAcademy(
 
 export function subscribeAssessmentsByGym(
   rawGymCode: string,
-  onUpdate: (assessments: PhysicalAssessment[]) => void
+  onUpdate: (assessments: PhysicalAssessment[]) => void,
+  maxResults = DEFAULT_ASSESSMENTS_PAGE_LIMIT
 ): Unsubscribe {
   const cleanCode = normalizeAcademyCode(rawGymCode);
   if (!cleanCode) {
@@ -1542,64 +1492,30 @@ export function subscribeAssessmentsByGym(
     return () => undefined;
   }
 
-  const gymItems = new Map<string, PhysicalAssessment>();
-  const legacyItems = new Map<string, PhysicalAssessment>();
-
-  const emitMerged = () => {
-    const merged = new Map<string, PhysicalAssessment>();
-    legacyItems.forEach((val, key) => merged.set(key, val));
-    gymItems.forEach((val, key) => merged.set(key, val));
-    const list = Array.from(merged.values()).sort((a, b) => {
-      const dateCmp = (b.date ?? '').localeCompare(a.date ?? '');
-      return dateCmp !== 0 ? dateCmp : b.id.localeCompare(a.id);
-    });
-    onUpdate(list);
-  };
-
-  const unsubGym = onSnapshot(
+  return onSnapshot(
     query(
       collection(db, 'fittrack_assessments'),
-      where('gymCode', '==', cleanCode)
+      where('gymCode', '==', cleanCode),
+      limit(maxResults)
     ),
     (snap) => {
-      gymItems.clear();
+      const byId = new Map<string, PhysicalAssessment>();
       snap.forEach((d) => {
         const data = d.data() as PhysicalAssessment;
         if (data && data.id) {
-          gymItems.set(data.id, data);
+          byId.set(data.id, data);
         }
       });
-      emitMerged();
+      const list = Array.from(byId.values()).sort((a, b) => {
+        const dateCmp = (b.date ?? '').localeCompare(a.date ?? '');
+        return dateCmp !== 0 ? dateCmp : b.id.localeCompare(a.id);
+      });
+      onUpdate(list);
     },
     (error) => {
       logFirestoreError(error, OperationType.LIST, 'fittrack_assessments');
     }
   );
-
-  const unsubLegacy = onSnapshot(
-    query(
-      collection(db, 'fittrack_assessments'),
-      where('academyCode', '==', cleanCode)
-    ),
-    (snap) => {
-      legacyItems.clear();
-      snap.forEach((d) => {
-        const data = d.data() as PhysicalAssessment;
-        if (data && data.id) {
-          legacyItems.set(data.id, data);
-        }
-      });
-      emitMerged();
-    },
-    (error) => {
-      logFirestoreError(error, OperationType.LIST, 'fittrack_assessments');
-    }
-  );
-
-  return () => {
-    unsubGym();
-    unsubLegacy();
-  };
 }
 
 export async function fetchAssessmentsByStudentCpf(
